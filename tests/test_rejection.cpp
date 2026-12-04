@@ -246,6 +246,110 @@ static_assert(rjk::satisfies<HasFoo, AllowedMembers>);
 static_assert(std::constructible_from<rjk::duck<AllowedMembers>, HasFoo>);
 
 // ---------------------------------------------------------------------------
+// trait
+// ---------------------------------------------------------------------------
+
+struct TemplateMember {
+    template <typename T>
+    auto f(T) -> void;
+};
+struct StaticMember {
+    static auto f() -> void;
+};
+struct VarargMember {
+    auto f(int, ...) -> void;
+};
+struct OwnTypeParameter {
+    auto f(const OwnTypeParameter&) -> void;
+};
+struct PlainDataMember {
+    int x;
+};
+struct NonStaticOptions {
+    rjk::options options{};
+};
+struct TwoOptions {
+    static constexpr rjk::options size{.sbo_size = 8};
+    static constexpr rjk::options alignment{.sbo_alignment = 8};
+};
+struct StrictBase {
+    static constexpr rjk::lookup_rule lookup = rjk::lookup_rule::strict;
+};
+struct LooseDerived : StrictBase {
+    static constexpr rjk::lookup_rule lookup = rjk::lookup_rule::none;
+};
+struct WithConstructor {
+    WithConstructor(int);
+};
+struct WithDestructor {
+    ~WithDestructor();
+};
+struct WithConversion {
+    explicit operator bool() const;
+};
+struct WithCopyAssignment {
+    auto operator=(const WithCopyAssignment&) -> WithCopyAssignment&;
+};
+struct WithMoveAssignment {
+    auto operator=(WithMoveAssignment&&) -> WithMoveAssignment&;
+};
+// Assigning from another type is an ordinary operator.
+struct AssignableFromInt {
+    auto operator=(int) -> AssignableFromInt&;
+};
+struct InvalidBase : StaticMember {
+    auto g() -> void;
+};
+
+static_assert(rjk::trait<AllowedMembers>);
+static_assert(rjk::trait<Fooable> && rjk::trait<const Fooable>);
+static_assert(rjk::trait<rjk::copyable> && rjk::trait<rjk::rtti>);
+static_assert(rjk::trait<rjk::like<TemplateMember>>);
+static_assert(rjk::trait<AssignableFromInt>);
+
+// Only public members are checked, so a trait may keep anything private.
+struct PrivateInternals : private StaticMember {
+    auto foo() -> int;
+
+private:
+    int cache;
+    static auto helper() -> int;
+    template <typename T>
+    auto generated(T) -> void;
+    PrivateInternals(int);
+    ~PrivateInternals();
+
+protected:
+    int shared;
+};
+
+static_assert(rjk::trait<PrivateInternals>);
+static_assert(rjk::satisfies<HasFoo, PrivateInternals>);
+
+static_assert(!rjk::trait<TemplateMember>);
+static_assert(!rjk::trait<StaticMember>);
+static_assert(!rjk::trait<VarargMember>);
+static_assert(!rjk::trait<OwnTypeParameter>);
+static_assert(!rjk::trait<PlainDataMember>);
+static_assert(!rjk::trait<NonStaticOptions>);
+static_assert(!rjk::trait<TwoOptions>);
+static_assert(!rjk::trait<LooseDerived>);
+static_assert(!rjk::trait<WithConstructor>);
+static_assert(!rjk::trait<WithDestructor>);
+static_assert(!rjk::trait<WithConversion>);
+static_assert(!rjk::trait<WithCopyAssignment> && !rjk::trait<WithMoveAssignment>);
+static_assert(!rjk::trait<InvalidBase>);
+static_assert(!rjk::trait<int> && !rjk::trait<Fooable&>);
+
+// satisfies is a compile error for an invalid trait (compile_fail/), so code
+// that probes checks trait first, which short-circuits.
+template <typename T, typename Trait>
+concept satisfies_valid_trait = rjk::trait<Trait> && rjk::satisfies<T, Trait>;
+
+static_assert(satisfies_valid_trait<HasFoo, Fooable>);
+static_assert(!satisfies_valid_trait<HasFoo, StaticMember>);
+
+// ---------------------------------------------------------------------------
 // Return types
 // ---------------------------------------------------------------------------
 

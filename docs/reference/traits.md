@@ -14,6 +14,18 @@ Whether `T` can be stored in a `duck<Traits...>`: every member of every trait
 can be called on a `T`, through `T`'s members, free operators or
 [`impl`](#impl).
 
+If one of `Traits` isn't a valid [`trait`](#trait), using `satisfies` is a
+compile error that says why. With `-fno-exceptions`, it's `false` instead.
+
+## `trait`
+
+```c++
+template <typename T>
+concept trait = /* ... */;
+```
+
+Whether `T` is a valid trait. See [01_overview.md](../traits/01_overview.md).
+
 ## `copyable`
 
 ```c++

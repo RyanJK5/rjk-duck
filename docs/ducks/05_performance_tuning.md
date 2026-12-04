@@ -54,7 +54,7 @@ vtable.
 In other words, `duck` looks something like this:
 
 ```c++
-template <is_trait... Traits>
+template <trait... Traits>
 class duck {
   public:
     // ...
@@ -73,7 +73,7 @@ Small objects may be stored directly inside of `duck` to avoid a heap allocation
 The above structure of `duck` is therefore not fully accurate: 
 
 ```c++
-template <is_trait... Traits>
+template <trait... Traits>
 class duck {
   public:
     // ...

@@ -1398,32 +1398,29 @@ consteval std::vector<std::meta::info> settings_of(std::meta::info trait, std::m
     return ret;
 }
 
-// Reports an option set to different values by two classes. The classes are
+// Describes a setting given different values by two classes. The classes are
 // shown without const, since the const versions of a duck's tables read the
-// same options.
+// same settings.
+consteval std::string conflict_message(std::string_view setting, std::meta::info prev_source,
+                                       std::string_view prev_value, std::meta::info source,
+                                       std::string_view value) {
+    return std::string{setting} + " is " + prev_value + " in '" +
+           display_string_of(remove_const(prev_source)) + "' but " + value + " in '" +
+           display_string_of(remove_const(source)) + "'";
+}
+
+// Reports an option set to different values by two classes.
 consteval void option_conflict(std::string_view option, std::meta::info prev_source,
                                std::string_view prev_value, std::meta::info source,
                                std::string_view value) {
-    display_error(std::string{option} + " is " + prev_value + " in '" +
-                      display_string_of(remove_const(prev_source)) + "' but " + value + " in '" +
-                      display_string_of(remove_const(source)) + "'",
-                  source);
+    display_error(conflict_message(option, prev_source, prev_value, source, value), source);
 }
 
-// The lookup rule trait or its bases declare, or lookup_rule::none.
+// The lookup rule trait or its bases declare, or lookup_rule::none. A trait
+// whose classes disagree isn't a valid trait, so they're taken to agree.
 consteval lookup_rule function_lookup_rule_for(std::meta::info trait) {
-    std::optional<lookup_rule> rule{};
-    std::meta::info source{};
-    for (const auto member : settings_of(trait, ^^lookup_rule)) {
-        const auto declared = extract<lookup_rule>(member);
-        if (rule && *rule != declared) {
-            option_conflict("lookup_rule", source, enum_to_string(*rule), parent_of(member),
-                            enum_to_string(declared));
-        }
-        rule = declared;
-        source = parent_of(member);
-    }
-    return rule.value_or(lookup_rule::none);
+    const auto rules = settings_of(trait, ^^lookup_rule);
+    return rules.empty() ? lookup_rule::none : extract<lookup_rule>(rules.front());
 }
 
 // Whether a call's return type satisfies the trait member `sig`: accepted, or
@@ -1575,12 +1572,25 @@ consteval std::optional<std::string_view> unsupported_reason(std::meta::info tra
         return std::nullopt;
     }
 
-    // Implicit members, and special members like copyable's copy constructor,
-    // aren't part of the interface.
-    const bool is_declared_function =
-        is_function(member) && is_user_declared(member) && !is_special_member_function(member);
-    if (!is_declared_function) {
+    // Implicit members aren't part of the interface.
+    if (!is_function(member) || !is_user_declared(member)) {
         return std::nullopt;
+    }
+    // A defaulted copy constructor, like rjk::copyable's, makes a duck copyable.
+    if (is_copy_constructor(member) && is_defaulted(member)) {
+        return std::nullopt;
+    }
+    if (is_constructor(member) || is_destructor(member)) {
+        return "constructors and destructors are not allowed in a trait definition, except a "
+               "defaulted copy constructor";
+    }
+    // Whether a duck can be assigned depends on the traits that make it
+    // copyable, not on a trait's own assignment.
+    if (is_copy_assignment(member) || is_move_assignment(member)) {
+        return "copy and move assignment operators are not allowed in a trait definition";
+    }
+    if (is_conversion_function(member)) {
+        return "conversion functions are not allowed in a trait definition";
     }
     if (is_static_member(member)) {
         return "static member functions are not allowed in a trait definition";
@@ -1599,24 +1609,35 @@ consteval std::optional<std::string_view> unsupported_reason(std::meta::info tra
     return std::nullopt;
 }
 
-// Rejects the members of trait, and of its bases, that a trait can't have.
-// like traits model any type, so they skip such members instead.
-consteval void check_trait_members(std::meta::info trait) {
+// What makes something not a trait, and the entity it's about.
+struct trait_issue {
+    std::string message;
+    std::meta::info from;
+};
+
+// The first reason trait isn't a valid trait, if any. like traits model any
+// type, so they skip the members a trait can't have instead.
+consteval std::optional<trait_issue> find_trait_issue(std::meta::info trait) {
     trait = dealias(remove_const(trait));
-    if (extract<bool>(substitute(^^is_like, {trait}))) {
-        return;
+    if (!is_class_type(trait)) {
+        return trait_issue{"'" + std::string{display_string_of(trait)} +
+                               "' is not a class, so it can't be a trait",
+                           trait};
     }
-    constexpr static auto ctx = std::meta::access_context::unprivileged();
-    const auto report = [trait](std::meta::info member, std::string_view reason) {
-        display_error(std::string{"Trait '"} + display_string_of(trait) + "' member '" +
-                          display_string_of(member) + "': " + std::string{reason},
-                      member);
+    if (extract<bool>(substitute(^^is_like, {trait}))) {
+        return std::nullopt;
+    }
+    const auto issue = [trait](std::meta::info member, std::string_view reason) {
+        return trait_issue{"Trait '" + std::string{display_string_of(trait)} + "' member '" +
+                               display_string_of(member) + "': " + std::string{reason},
+                           member};
     };
 
+    constexpr static auto ctx = std::meta::access_context::unprivileged();
     std::vector<std::meta::info> declared_settings{};
     for (const auto member : members_of(trait, ctx)) {
         if (const auto reason = unsupported_reason(trait, member)) {
-            report(member, *reason);
+            return issue(member, *reason);
         }
         if (!is_variable(member)) {
             continue;
@@ -1626,13 +1647,56 @@ consteval void check_trait_members(std::meta::info trait) {
             continue;
         }
         if (std::ranges::contains(declared_settings, type)) {
-            report(member, std::string{"a trait may declare only one "} + display_string_of(type));
+            return issue(member,
+                         std::string{"a trait may declare only one "} + display_string_of(type));
         }
         declared_settings.push_back(type);
     }
     for (const auto base : bases_of(trait, ctx)) {
-        check_trait_members(type_of(base));
+        if (auto base_issue = find_trait_issue(type_of(base))) {
+            return base_issue;
+        }
     }
+
+    std::optional<lookup_rule> rule{};
+    std::meta::info source{};
+    for (const auto member : settings_of(trait, ^^lookup_rule)) {
+        const auto declared = extract<lookup_rule>(member);
+        if (rule && *rule != declared) {
+            return trait_issue{conflict_message("lookup_rule", source, enum_to_string(*rule),
+                                                parent_of(member), enum_to_string(declared)),
+                               parent_of(member)};
+        }
+        rule = declared;
+        source = parent_of(member);
+    }
+    return std::nullopt;
+}
+
+struct static_trait_issue {
+    std::string_view message;
+    std::meta::info from;
+};
+
+// find_trait_issue for Trait, computed once.
+template <typename Trait>
+constexpr inline std::optional<static_trait_issue> trait_issue_for =
+    [] consteval -> std::optional<static_trait_issue> {
+    if (const auto issue = find_trait_issue(^^Trait)) {
+        return static_trait_issue{std::define_static_string(issue->message), issue->from};
+    }
+    return std::nullopt;
+}();
+
+// Reports why Trait isn't a valid trait, and returns whether it is. Without
+// exceptions, the report is lost when a concept is checked.
+template <typename Trait>
+consteval bool report_trait_issue() {
+    if (const auto& issue = trait_issue_for<Trait>) {
+        display_error(issue->message, issue->from);
+        return false;
+    }
+    return true;
 }
 
 consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) {
@@ -1646,7 +1710,7 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
 
     auto starting_list = using_like ? all_members_of(subject) : members_of(subject, ctx);
     auto ret = starting_list | std::views::filter([=](auto member) {
-                   // check_trait_members reports these; like skips them.
+                   // find_trait_issue reports these; like skips them.
                    if (unsupported_reason(subject, member)) {
                        return false;
                    }
@@ -1659,16 +1723,7 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
                    if (is_function(member) && has_identifier(member)) {
                        return true;
                    }
-                   if (is_operator_function(member)) {
-                       return true;
-                   }
-                   if (!using_like) {
-                       display_error(std::string{"Trait '"} + display_string_of(trait) +
-                                         "' cannot hold non-member function '" +
-                                         display_string_of(member) + "'",
-                                     member);
-                   }
-                   return false;
+                   return is_operator_function(member);
                }) |
                std::views::filter([=](auto member) {
                    if (is_const(trait)) {
@@ -1814,8 +1869,14 @@ consteval std::string pretty_name_of(std::meta::info member) {
 
 namespace rjk {
 
+// Whether Trait is a trait: a class whose members are all allowed in one.
+template <typename Trait>
+concept trait = !detail::trait_issue_for<Trait>.has_value();
+
+// An invalid trait is a compile error naming the problem, or, without
+// exceptions, makes this false.
 template <typename T, typename... Traits>
-concept satisfies = [] consteval {
+concept satisfies = (detail::report_trait_issue<Traits>() && ...) && [] consteval {
     std::vector<std::meta::info> traits{^^Traits...};
     return std::ranges::all_of(
         traits, [](auto trait) { return detail::satisfies_trait(decay(^^T), trait); });
@@ -3021,7 +3082,7 @@ template <typename Derived, typename... Traits>
 class duck_base {
     // First, so it runs before any trait member is used. In satisfies, the
     // error would only make the constraint fail.
-    consteval { (check_trait_members(^^Traits), ...); }
+    consteval { (report_trait_issue<Traits>(), ...); }
 
 public:
 protected:

@@ -1,5 +1,5 @@
-// Built with -fno-exceptions, where errors are reported by a static_assert
-// instead of a throw.
+// Built with -fno-exceptions, where an invalid trait makes satisfies false
+// instead of a compile error.
 #include "rjk/duck.hpp"
 
 #include <gtest/gtest.h>
@@ -11,11 +11,17 @@ struct Fooable {
     auto foo() const -> int;
 };
 
+struct StaticFooable {
+    static auto foo() -> int;
+};
+
 struct HasFoo {
     auto foo() const -> int { return 1; }
 };
 
 static_assert(rjk::satisfies<HasFoo, Fooable>);
+static_assert(!rjk::trait<StaticFooable>);
+static_assert(!rjk::satisfies<HasFoo, StaticFooable>);
 
 TEST(NoExceptions, DucksWork) {
     rjk::duck<Fooable> d{HasFoo{}};

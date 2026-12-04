@@ -23,7 +23,7 @@ struct AddableWithDouble {
 };
 
 // Implicit conversions for integral types
-static_assert(rjk::satisfies<int, double>);
+static_assert(rjk::satisfies<int, AddableWithDouble>);
 ```
 
 ```c++

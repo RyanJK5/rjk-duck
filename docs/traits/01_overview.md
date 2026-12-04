@@ -24,31 +24,6 @@ be ignored.
 > Both trailing return and regular return syntax are accepted. For consistency,
 > this library uses trailing return types.
 
-All of the following traits are ill-formed, and are compile errors:
-
-```c++
-struct TraitA {
-    template <typename T>
-    auto doSmth(T) -> void; // member function template
-};
-
-struct TraitB {
-    static auto doSmth() -> void; // static function
-};
-
-struct TraitC {
-    auto doSmth(const char*, ...) -> void; // C-style variadic function
-};
-
-struct TraitD {
-    int someMember; // data member other than rjk::options or rjk::lookup_rule
-};
-
-struct TraitE {
-    auto operator==(const TraitE&) const -> bool; // parameter of the trait's own type
-};
-```
-
 Traits entirely respect `const` and reference-qualification.
 
 A type is considered to satisfy a trait if it defines all of the requisite member functions
@@ -99,3 +74,43 @@ static_assert(rjk::satisfies<Struct3, copyable>);
 ```
 
 The `copyable` trait from above is provided by this library as `rjk::copyable` for your convenience.
+
+## Invalid Traits
+
+Only public members and public bases are checked. `rjk::trait<T>` checks these rules without a compile error.
+All of the following are ill-formed:
+
+```c++
+struct TraitA {
+    template <typename T>
+    auto doSmth(T) -> void; // member function template
+};
+
+struct TraitB {
+    static auto doSmth() -> void; // static function
+};
+
+struct TraitC {
+    auto doSmth(const char*, ...) -> void; // C-style variadic function
+};
+
+struct TraitD {
+    int someMember; // data member other than rjk::options or rjk::lookup_rule
+};
+
+struct TraitE {
+    auto operator==(const TraitE&) const -> bool; // parameter of the trait's own type
+};
+
+struct TraitF {
+    ~TraitF(); // constructor or destructor
+};
+
+struct TraitG {
+    explicit operator bool() const; // conversion function
+};
+
+struct TraitH {
+    auto operator=(const TraitH&) -> TraitH&; // copy or move assignment
+};
+```
