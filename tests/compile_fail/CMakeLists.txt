@@ -11,13 +11,15 @@ set(compile_fail_tests
     lookup_rule_conflict
     satisfies_invalid_trait
     destructor
+    covariant_invalid_trait
     own_type_parameter
     base_member)
 
 # Without exceptions, an invalid trait only makes satisfies false.
 set(exceptions_only_tests
     satisfies_invalid_trait
-    destructor)
+    destructor
+    covariant_invalid_trait)
 
 foreach(name IN LISTS compile_fail_tests)
     set(source ${CMAKE_CURRENT_SOURCE_DIR}/${name}.cpp)

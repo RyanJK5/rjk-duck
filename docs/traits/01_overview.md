@@ -77,7 +77,9 @@ The `copyable` trait from above is provided by this library as `rjk::copyable` f
 
 ## Invalid Traits
 
-Only public members and public bases are checked. `rjk::trait<T>` checks these rules without a compile error.
+Only public members and public bases are checked. A duck type in a trait's signatures, like a
+`clone` returning `rjk::duck<Other>`, must have valid traits too. `rjk::trait<T>` checks these rules
+without a compile error.
 All of the following are ill-formed:
 
 ```c++
