@@ -57,8 +57,14 @@ add_benchmark(lifetime
     lifetime/benchmark.cpp
 )
 
+add_benchmark(container
+    container/benchmark.cpp
+    container/factories.cpp
+)
+
 add_custom_target(rjk_duck_benchmark
     COMMAND $<TARGET_FILE:rjk_duck_bench_dispatch>
     COMMAND $<TARGET_FILE:rjk_duck_bench_lifetime>
-    DEPENDS rjk_duck_bench_dispatch rjk_duck_bench_lifetime
+    COMMAND $<TARGET_FILE:rjk_duck_bench_container>
+    DEPENDS rjk_duck_bench_dispatch rjk_duck_bench_lifetime rjk_duck_bench_container
 )
