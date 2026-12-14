@@ -28,7 +28,12 @@ concept valid_duck_and_type =
 
 // Whether one of Duck's traits is or derives from rjk::rtti.
 consteval bool has_rtti(std::meta::info duck) {
-    return std::ranges::any_of(template_arguments_of(decay(duck)), is_rtti_trait);
+    for (const auto trait : template_arguments_of(decay(duck))) {
+        if (is_rtti_trait(trait)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 template <duck_type SelfDuck, typename... Traits>

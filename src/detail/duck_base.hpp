@@ -198,11 +198,9 @@ protected:
 };
 
 consteval std::meta::info make_duck_base(std::meta::info derived) {
-    auto traits = template_arguments_of(derived);
-
-    std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
-
-    return substitute(^^duck_base, std::views::concat(std::views::single(derived), traits));
+    std::vector args{derived};
+    args.append_range(sorted(template_arguments_of(derived)));
+    return substitute(^^duck_base, args);
 }
 
 template <typename Duck>

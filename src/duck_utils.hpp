@@ -2,6 +2,7 @@
 #define RJK_DUCK_UTILS_HPP
 
 #include "detail/fixed_string.hpp"
+#include "detail/meta_util.hpp"
 #include "detail/flag_enum.hpp"
 #include "detail/flag.hpp"
 
@@ -13,12 +14,13 @@ namespace rjk {
 namespace detail {
 template <typename... Traits>
 concept valid_trait_set = [] consteval {
-    std::vector<std::meta::info> traits{^^Traits...};
-    std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
-
-    const auto dupe_it =
-        std::ranges::adjacent_find(traits, [](auto a, auto b) { return decay(a) == decay(b); });
-    return dupe_it == traits.end();
+    const auto traits = sorted({^^Traits...});
+    for (std::size_t i{1}; i < traits.size(); ++i) {
+        if (decay(traits[i - 1]) == decay(traits[i])) {
+            return false;
+        }
+    }
+    return true;
 }();
 
 template <typename T>

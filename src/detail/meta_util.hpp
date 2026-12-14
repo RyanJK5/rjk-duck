@@ -4,6 +4,8 @@
 #include <functional>
 #include <meta>
 #include <ranges>
+#include <span>
+#include <vector>
 
 namespace rjk::detail {
 
@@ -18,14 +20,9 @@ consteval std::vector<std::meta::info> recursive_search(std::meta::info type, au
                                                         std::meta::access_context ctx,
                                                         auto... search_args) {
     auto result = search_func(type, search_args...);
-    auto bases = bases_of(type, ctx);
-    auto base_results = bases | std::views::transform(std::meta::type_of) |
-                        std::views::transform([=](std::meta::info type) {
-                            return recursive_search(type, search_func, ctx, search_args...);
-                        }) |
-                        std::views::join;
-    result.append_range(base_results);
-
+    for (const auto base : bases_of(type, ctx)) {
+        result.append_range(recursive_search(type_of(base), search_func, ctx, search_args...));
+    }
     return result;
 }
 
@@ -42,6 +39,23 @@ consteval std::vector<std::meta::info> family_tree_for(std::meta::info class_typ
     const auto ctx = std::meta::access_context::unprivileged();
 
     return recursive_search(class_type, [](auto base) { return std::vector{base}; }, ctx);
+}
+
+consteval std::vector<std::meta::info> parameter_types_of(std::meta::info function) {
+    std::vector<std::meta::info> types{};
+    for (const auto param : parameters_of(function)) {
+        types.push_back(type_of(param));
+    }
+    return types;
+}
+
+consteval bool contains(std::span<const std::meta::info> infos, std::meta::info info) {
+    for (const auto i : infos) {
+        if (i == info) {
+            return true;
+        }
+    }
+    return false;
 }
 
 template <std::meta::info>
@@ -69,6 +83,18 @@ consteval std::strong_ordering compare_meta_info(std::meta::info a, std::meta::i
         // non-types compare less than types
         return is_exactly_type(a) <=> is_exactly_type(b);
     }
+}
+
+// Sorts by compare_meta_info. An insertion sort: there are only a few traits,
+// and it's much cheaper to compile than std::ranges::sort.
+consteval std::vector<std::meta::info> sorted(std::vector<std::meta::info> infos) {
+    for (std::size_t i{1}; i < infos.size(); ++i) {
+        for (std::size_t j{i}; j > 0 && std::is_lt(compare_meta_info(infos[j], infos[j - 1]));
+             --j) {
+            std::swap(infos[j], infos[j - 1]);
+        }
+    }
+    return infos;
 }
 
 template <std::integral IndexT>

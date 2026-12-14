@@ -3,7 +3,6 @@
 
 #include <concepts>
 #include <meta>
-#include <ranges>
 #include <span>
 #include <vector>
 
@@ -53,17 +52,15 @@ consteval std::vector<std::meta::info> arg_types_for(std::meta::info member,
         return params;
     }();
 
-    const auto endItr = [=, &fullParams] {
-        if (fullParams.size() < info.param_count) {
-            return fullParams.end();
+    // The call doesn't pass defaulted parameters past the trait's arguments.
+    std::vector<std::meta::info> types{};
+    for (const auto param : fullParams) {
+        if (types.size() >= info.param_count && has_default_argument(param)) {
+            break;
         }
-
-        return std::max(fullParams.begin() + static_cast<std::ptrdiff_t>(info.param_count),
-                        std::ranges::find_if(fullParams, std::meta::has_default_argument));
-    }();
-    const auto params = std::ranges::subrange(fullParams.begin(), endItr);
-
-    return params | std::views::transform(std::meta::type_of) | std::ranges::to<std::vector>();
+        types.push_back(type_of(param));
+    }
+    return types;
 }
 
 consteval std::meta::info self_type_for(std::meta::info member, std::meta::info type) {
@@ -207,22 +204,27 @@ struct deleted_call {
 
 consteval std::vector<std::meta::info> members_named(std::meta::info type,
                                                      const member_info& info) {
-    return all_members_of(type) | std::views::filter(std::meta::has_identifier) |
-           std::views::filter([id = std::string_view{info.identifier}](std::meta::info member) {
-               return identifier_of(member) == id;
-           }) |
-           std::ranges::to<std::vector>();
+    const std::string_view id{info.identifier};
+    std::vector<std::meta::info> named{};
+    for (const auto member : all_members_of(type)) {
+        if (has_identifier(member) && identifier_of(member) == id) {
+            named.push_back(member);
+        }
+    }
+    return named;
 }
 
 // The members that can be called with info's name: functions, function
 // templates and fields holding something callable.
 consteval std::vector<std::meta::info> overloads_named(std::meta::info type,
                                                        const member_info& info) {
-    return members_named(type, info) | std::views::filter([](std::meta::info member) {
-               return is_function(member) || is_function_template(member) ||
-                      is_invocable_field(member);
-           }) |
-           std::ranges::to<std::vector>();
+    std::vector<std::meta::info> overloads{};
+    for (const auto member : members_named(type, info)) {
+        if (is_function(member) || is_function_template(member) || is_invocable_field(member)) {
+            overloads.push_back(member);
+        }
+    }
+    return overloads;
 }
 
 consteval std::meta::info probe_for(std::size_t index, std::meta::info member, std::meta::info type,
@@ -285,10 +287,13 @@ consteval member_info impl_member_info(const member_info& info) {
 // The functions and function templates of an impl specialization with info's name.
 consteval std::vector<std::meta::info> impl_overloads_named(std::meta::info impl,
                                                             const member_info& info) {
-    return members_named(impl, info) | std::views::filter([](std::meta::info member) {
-               return is_function(member) || is_function_template(member);
-           }) |
-           std::ranges::to<std::vector>();
+    std::vector<std::meta::info> overloads{};
+    for (const auto member : members_named(impl, info)) {
+        if (is_function(member) || is_function_template(member)) {
+            overloads.push_back(member);
+        }
+    }
+    return overloads;
 }
 
 // The probe for an impl member, called with the object and the trait's

@@ -600,8 +600,7 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
 }
 
 consteval std::meta::info make_vtable_generator(std::vector<std::meta::info> traits) {
-    std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
-    return substitute(^^vtable_generator, traits);
+    return substitute(^^vtable_generator, sorted(std::move(traits)));
 }
 
 consteval std::meta::info make_vtable_generator(std::meta::info duck_type) {
