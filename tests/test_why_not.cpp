@@ -61,7 +61,7 @@ static_assert(rjk::why_not<SizeWithArg, Sized> ==
               "'SizeWithArg' doesn't satisfy 'Sized': 'size' can't be called with the trait's "
               "parameters");
 static_assert(rjk::why_not<MoveOnly, Drawable, rjk::copyable> ==
-              "'MoveOnly' doesn't satisfy 'rjk::copyable': it isn't copy constructible");
+              "'MoveOnly' doesn't satisfy 'rjk::copyable': not copy constructible");
 static_assert(rjk::why_not<Widget, Equatable> ==
               "'Widget' doesn't satisfy 'Equatable': nothing matches 'bool "
               "Equatable::operator==(int) const'");

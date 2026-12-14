@@ -1967,7 +1967,7 @@ consteval std::optional<std::string> member_mismatch(std::meta::info type, std::
         return std::nullopt;
     }
     if (is_copy_constructor(member)) {
-        return std::string{"it isn't copy constructible"};
+        return std::string{"not copy constructible"};
     }
     if (is_operator_function(member)) {
         return "nothing matches '" + std::string{display_string_of(member)} + "'";
