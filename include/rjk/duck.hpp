@@ -1448,8 +1448,8 @@ consteval auto return_check_for(std::meta::info type, std::meta::info sig, looku
 
 // Whether calling `set` on `self` with the trait member `sig`'s arguments
 // compiles, passes check_ret, and is noexcept if require_noexcept.
-consteval bool set_calls(std::meta::info set, std::meta::info self, std::meta::info sig,
-                         bool require_noexcept, auto check_ret) {
+consteval bool set_satisfies_with(std::meta::info set, std::meta::info self, std::meta::info sig,
+                                  bool require_noexcept, auto check_ret) {
     std::vector args{std::meta::reflect_constant(set),
                      std::meta::reflect_constant(require_noexcept), self,
                      std::meta::reflect_constant(check_ret)};
@@ -1461,16 +1461,18 @@ consteval bool set_calls(std::meta::info set, std::meta::info self, std::meta::i
 // Whether calling `set` as the trait member `sig` is called satisfies it.
 consteval bool set_satisfies_sig(std::meta::info set, std::meta::info type, std::meta::info sig,
                                  lookup_rule rule) {
-    return set_calls(set, self_type_for(sig, type), sig, is_noexcept(sig),
-                     return_check_for(type, sig, rule));
+    return set_satisfies_with(set, self_type_for(sig, type), sig, is_noexcept(sig),
+                              return_check_for(type, sig, rule));
 }
 
-// set_calls with the overloads of type's members named by info, as chosen for
-// self. why_not relaxes self, require_noexcept and check_ret to find what fails.
-consteval bool member_calls(std::meta::info type, const member_info& info, std::meta::info sig,
-                            std::meta::info self, bool require_noexcept, auto check_ret) {
+// Like set_satisfies_with, for the overloads of type's members named by info,
+// as chosen for self. why_not relaxes self, require_noexcept and check_ret to
+// find what fails.
+consteval bool member_satisfies_with(std::meta::info type, const member_info& info,
+                                     std::meta::info sig, std::meta::info self,
+                                     bool require_noexcept, auto check_ret) {
     const auto set = choose_set(decay(type), info, self, parameters_of(sig));
-    return set_calls(set, self, sig, require_noexcept, check_ret);
+    return set_satisfies_with(set, self, sig, require_noexcept, check_ret);
 }
 
 // Under lookup_rule::strict, an impl function matches only if its parameters
@@ -1527,8 +1529,8 @@ consteval bool has_member(const member_info& info, std::meta::info type, std::me
             [=](auto member) { return is_strictly_compatible(member, sig, type); });
     }
 
-    return member_calls(type, info, sig, self_type_for(sig, type), is_noexcept(sig),
-                        return_check_for(type, sig, rule));
+    return member_satisfies_with(type, info, sig, self_type_for(sig, type), is_noexcept(sig),
+                                 return_check_for(type, sig, rule));
 }
 
 consteval bool matches_function(std::meta::info type, std::meta::info trait,
@@ -1942,16 +1944,17 @@ consteval std::string function_mismatch(std::meta::info type, std::meta::info tr
     const auto self = self_type_for(sig, type);
     const auto any_return = [](auto) { return true; };
 
-    if (member_calls(type, info, sig, self, false,
-                     return_check_for(type, sig, lookup_rule::none))) {
+    if (member_satisfies_with(type, info, sig, self, false,
+                              return_check_for(type, sig, lookup_rule::none))) {
         return name + " is not noexcept";
     }
-    if (member_calls(type, info, sig, self, false, any_return)) {
+    if (member_satisfies_with(type, info, sig, self, false, any_return)) {
         return name + " has an incompatible return type";
     }
     if (is_const(remove_reference(self)) &&
-        member_calls(type, info, sig, add_lvalue_reference(remove_const(remove_reference(self))),
-                     false, any_return)) {
+        member_satisfies_with(type, info, sig,
+                              add_lvalue_reference(remove_const(remove_reference(self))), false,
+                              any_return)) {
         return name + " is not const";
     }
     return name + " can't be called with the trait's parameters";
