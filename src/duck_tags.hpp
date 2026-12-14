@@ -742,14 +742,13 @@ consteval std::optional<std::string> member_mismatch(std::meta::info type, std::
 }
 
 // Names the first trait member type doesn't satisfy and why, or is empty.
-consteval std::string_view why_not_message(std::meta::info type,
-                                           std::span<const std::meta::info> traits) {
+consteval std::string why_not_message(std::meta::info type,
+                                      std::span<const std::meta::info> traits) {
     for (const auto trait : traits) {
         for (const auto member : all_trait_members(trait)) {
             if (const auto reason = member_mismatch(type, trait, member)) {
-                return std::define_static_string("'" + std::string{display_string_of(type)} +
-                                                 "' doesn't satisfy '" + display_string_of(trait) +
-                                                 "': " + *reason);
+                return "'" + std::string{display_string_of(type)} + "' doesn't satisfy '" +
+                       display_string_of(trait) + "': " + *reason;
             }
         }
     }
@@ -780,7 +779,7 @@ constexpr std::string_view why_not = [] consteval -> std::string_view {
         return {};
     }
     constexpr static std::array<std::meta::info, sizeof...(Traits)> traits{^^Traits...};
-    return detail::why_not_message(decay(^^T), traits);
+    return std::define_static_string(detail::why_not_message(decay(^^T), traits));
 }();
 
 } // namespace rjk
