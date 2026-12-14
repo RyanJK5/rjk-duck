@@ -17,6 +17,21 @@ can be called on a `T`, through `T`'s members, free operators or
 If one of `Traits` isn't a valid [`trait`](#trait), using `satisfies` is a
 compile error that says why. With `-fno-exceptions`, it's `false` instead.
 
+## `why_not`
+
+```c++
+template <typename T, typename... Traits>
+constexpr std::string_view why_not = /* ... */;
+```
+
+A string that explains why `T` doesn't [`satisfy`](#satisfies) `Traits`. 
+Empty if `T` satisfies `Traits`. Can be used like so:
+
+```c++
+static_assert(rjk::satisfies<T, Drawable>, rjk::why_not<T, Drawable>);
+// error: static assertion failed: 'T' doesn't satisfy 'Drawable': 'draw' is not const
+```
+
 ## `trait`
 
 ```c++

@@ -27,6 +27,7 @@ These need [`rtti`](traits.md#rtti).
 
 - [`satisfies`](traits.md#satisfies): whether a type satisfies traits.
 - [`trait`](traits.md#trait): whether a type is a valid trait.
+- [`why_not`](traits.md#why_not): why a type doesn't satisfy traits.
 - [`copyable`](traits.md#copyable): makes a `duck` copyable.
 - [`rtti`](traits.md#rtti): stores the object's `std::type_info`.
 - [`impl`](traits.md#impl): makes an existing type satisfy a trait.

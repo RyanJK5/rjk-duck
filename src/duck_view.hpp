@@ -20,10 +20,6 @@ private:
 
 public:
     template <typename T>
-        requires(!detail::duck_type<T> && !satisfies<T, Traits...>)
-    constexpr duck_view(T&& obj) = delete ("'T' does not satisfy 'Traits...'");
-
-    template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> && !all_const &&
                  std::is_const_v<std::remove_reference_t<T>>)
     constexpr duck_view(T&& obj) =

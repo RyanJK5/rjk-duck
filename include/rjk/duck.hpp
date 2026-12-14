@@ -1245,6 +1245,7 @@ concept set_satisfies = [] consteval {
 #endif // RJK_OVERLOAD_RESOLUTION_HPP
 /*** End of inlined file: overload_resolution.hpp ***/
 
+#include <array>
 #include <functional>
 
 namespace rjk::detail {
@@ -1445,15 +1446,33 @@ consteval auto return_check_for(std::meta::info type, std::meta::info sig, looku
     };
 }
 
-// Whether calling `set` as the trait member `sig` is called satisfies it.
-consteval bool set_satisfies_sig(std::meta::info set, std::meta::info type, std::meta::info sig,
-                                 lookup_rule rule) {
+// Whether calling `set` on `self` with the trait member `sig`'s arguments
+// compiles, passes check_ret, and is noexcept if require_noexcept.
+consteval bool set_satisfies_with(std::meta::info set, std::meta::info self, std::meta::info sig,
+                                  bool require_noexcept, auto check_ret) {
     std::vector args{std::meta::reflect_constant(set),
-                     std::meta::reflect_constant(is_noexcept(sig)), self_type_for(sig, type),
-                     std::meta::reflect_constant(return_check_for(type, sig, rule))};
+                     std::meta::reflect_constant(require_noexcept), self,
+                     std::meta::reflect_constant(check_ret)};
     args.append_range(parameters_of(sig));
 
     return extract<bool>(substitute(^^set_satisfies, args));
+}
+
+// Whether calling `set` as the trait member `sig` is called satisfies it.
+consteval bool set_satisfies_sig(std::meta::info set, std::meta::info type, std::meta::info sig,
+                                 lookup_rule rule) {
+    return set_satisfies_with(set, self_type_for(sig, type), sig, is_noexcept(sig),
+                              return_check_for(type, sig, rule));
+}
+
+// Like set_satisfies_with, for the overloads of type's members named by info,
+// as chosen for self. why_not relaxes self, require_noexcept and check_ret to
+// find what fails.
+consteval bool member_satisfies_with(std::meta::info type, const member_info& info,
+                                     std::meta::info sig, std::meta::info self,
+                                     bool require_noexcept, auto check_ret) {
+    const auto set = choose_set(decay(type), info, self, parameters_of(sig));
+    return set_satisfies_with(set, self, sig, require_noexcept, check_ret);
 }
 
 // Under lookup_rule::strict, an impl function matches only if its parameters
@@ -1510,8 +1529,8 @@ consteval bool has_member(const member_info& info, std::meta::info type, std::me
             [=](auto member) { return is_strictly_compatible(member, sig, type); });
     }
 
-    const auto set = choose_set(decay(type), info, self_type_for(sig, type), parameters_of(sig));
-    return set_satisfies_sig(set, type, sig, rule);
+    return member_satisfies_with(type, info, sig, self_type_for(sig, type), is_noexcept(sig),
+                                 return_check_for(type, sig, rule));
 }
 
 consteval bool matches_function(std::meta::info type, std::meta::info trait,
@@ -1848,17 +1867,21 @@ consteval bool matches_operator(std::meta::info type, std::meta::info op_member)
     }
 }
 
+consteval bool satisfies_member(std::meta::info type, std::meta::info trait,
+                                std::meta::info member) {
+    if (is_copy_constructor(member)) {
+        return is_copy_constructible_type(type);
+    }
+    if (is_operator_function(member)) {
+        return matches_operator(type, member);
+    }
+    return matches_function(type, trait, member);
+}
+
 consteval bool satisfies_trait(std::meta::info type, std::meta::info trait,
                                const std::meta::reflection_range auto& members) {
-    return std::ranges::all_of(members, [=](auto member) {
-        if (is_copy_constructor(member)) {
-            return is_copy_constructible_type(type);
-        }
-        if (is_operator_function(member)) {
-            return matches_operator(type, member);
-        }
-        return matches_function(type, trait, member);
-    });
+    return std::ranges::all_of(members,
+                               [=](auto member) { return satisfies_member(type, trait, member); });
 }
 
 consteval bool satisfies_trait(std::meta::info type, std::meta::info trait) {
@@ -1894,6 +1917,78 @@ consteval std::string pretty_name_of(std::meta::info member) {
     }
 }
 
+// Why type's members don't satisfy the named trait member. Each check relaxes
+// one requirement of the call, so the first that passes names what's wrong.
+consteval std::string function_mismatch(std::meta::info type, std::meta::info trait,
+                                        std::meta::info member) {
+    const auto name = "'" + std::string{identifier_of(member)} + "'";
+    if (!is_class_type(type) && !is_union_type(type)) {
+        return name + " is not a member";
+    }
+    const auto named = [=](std::meta::info candidate) {
+        return has_identifier(candidate) && identifier_of(candidate) == identifier_of(member);
+    };
+    if (!std::ranges::any_of(all_members_of(type), named)) {
+        constexpr static auto unchecked = std::meta::access_context::unchecked();
+        const bool hidden = std::ranges::any_of(
+            recursive_search(type, std::meta::members_of, unchecked, unchecked), named);
+        return name + (hidden ? " is not public" : " is not a member");
+    }
+    if (function_lookup_rule_for(trait) == lookup_rule::strict) {
+        return name + " doesn't match exactly (required by lookup_rule::strict)";
+    }
+
+    const auto sig = type_of(member);
+    const member_info info{.identifier = fixed_string{identifier_of(member)},
+                           .param_count = parameters_of(sig).size()};
+    const auto self = self_type_for(sig, type);
+    const auto any_return = [](auto) { return true; };
+
+    if (member_satisfies_with(type, info, sig, self, false,
+                              return_check_for(type, sig, lookup_rule::none))) {
+        return name + " is not noexcept";
+    }
+    if (member_satisfies_with(type, info, sig, self, false, any_return)) {
+        return name + " has an incompatible return type";
+    }
+    if (is_const(remove_reference(self)) &&
+        member_satisfies_with(type, info, sig,
+                              add_lvalue_reference(remove_const(remove_reference(self))), false,
+                              any_return)) {
+        return name + " is not const";
+    }
+    return name + " can't be called with the trait's parameters";
+}
+
+// Why type doesn't satisfy the trait member, if it doesn't.
+consteval std::optional<std::string> member_mismatch(std::meta::info type, std::meta::info trait,
+                                                     std::meta::info member) {
+    if (satisfies_member(type, trait, member)) {
+        return std::nullopt;
+    }
+    if (is_copy_constructor(member)) {
+        return std::string{"not copy constructible"};
+    }
+    if (is_operator_function(member)) {
+        return "nothing matches '" + std::string{display_string_of(member)} + "'";
+    }
+    return function_mismatch(type, trait, member);
+}
+
+// Names the first trait member type doesn't satisfy and why, or is empty.
+consteval std::string why_not_message(std::meta::info type,
+                                      std::span<const std::meta::info> traits) {
+    for (const auto trait : traits) {
+        for (const auto member : all_trait_members(trait)) {
+            if (const auto reason = member_mismatch(type, trait, member)) {
+                return "'" + std::string{display_string_of(type)} + "' doesn't satisfy '" +
+                       display_string_of(trait) + "': " + *reason;
+            }
+        }
+    }
+    return {};
+}
+
 } // namespace rjk::detail
 
 namespace rjk {
@@ -1909,6 +2004,16 @@ concept satisfies = (detail::report_trait_issue<Traits>() && ...) && [] consteva
     std::vector<std::meta::info> traits{^^Traits...};
     return std::ranges::all_of(
         traits, [](auto trait) { return detail::satisfies_trait(decay(^^T), trait); });
+}();
+
+// Why T doesn't satisfy Traits, for a static_assert message. Empty if it does.
+template <typename T, typename... Traits>
+constexpr std::string_view why_not = [] consteval -> std::string_view {
+    if (!(detail::report_trait_issue<Traits>() && ...)) {
+        return {};
+    }
+    constexpr static std::array<std::meta::info, sizeof...(Traits)> traits{^^Traits...};
+    return std::define_static_string(detail::why_not_message(decay(^^T), traits));
 }();
 
 } // namespace rjk
@@ -4533,10 +4638,6 @@ private:
 public:
     using allocator_type = storage_t::allocator_type;
 
-    template <typename T>
-        requires(!detail::duck_type<T> && !satisfies<T, Traits...>)
-    constexpr duck(T&& obj) = delete ("'T' does not satisfy 'Traits...'");
-
     // Constructor from object
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
@@ -4573,11 +4674,6 @@ public:
         noexcept(storage_t{alloc, std::declval<Duck>().m_underlying}))
         : m_underlying(alloc, std::forward<Duck>(d).m_underlying) {}
 
-    template <typename T, typename... Args>
-        requires(!satisfies<T, Traits...>)
-    constexpr explicit duck(std::in_place_type_t<T>,
-                            Args&&... args) = delete ("'T' does not satisfy 'Traits...'");
-
     // In-place constructor
     template <typename T, typename... Args>
         requires(satisfies<T, Traits...> && std::default_initializable<allocator_type>)
@@ -4592,11 +4688,6 @@ public:
                             std::in_place_type_t<T>,
                             Args&&... args) noexcept(nothrow_constructor<T, Args...>)
         : m_underlying(alloc, std::in_place_type<T>, std::forward<Args>(args)...) {}
-
-    template <typename T, typename U, typename... Args>
-        requires(!satisfies<T, Traits...>)
-    constexpr explicit duck(std::in_place_type_t<T>, std::initializer_list<U> il,
-                            Args&&... args) = delete ("'T' does not satisfy 'Traits...'");
 
     // Init list constructor
     template <typename T, typename U, typename... Args>
@@ -4614,10 +4705,6 @@ public:
         std::initializer_list<U> il,
         Args&&... args) noexcept(nothrow_constructor<T, std::initializer_list<U>, Args...>)
         : m_underlying(alloc, std::in_place_type<T>, il, std::forward<Args>(args)...) {}
-
-    template <typename T>
-        requires(!std::same_as<std::decay_t<T>, duck> && !satisfies<T, Traits...>)
-    constexpr duck& operator=(T&& obj) = delete ("'T' does not satisfy 'Traits...'");
 
     template <typename T>
         requires(!std::same_as<std::decay_t<T>, duck> && satisfies<T, Traits...>)
@@ -4967,10 +5054,6 @@ private:
     using underlying_ptr_t = std::conditional_t<all_const, const void*, void*>;
 
 public:
-    template <typename T>
-        requires(!detail::duck_type<T> && !satisfies<T, Traits...>)
-    constexpr duck_view(T&& obj) = delete ("'T' does not satisfy 'Traits...'");
-
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> && !all_const &&
                  std::is_const_v<std::remove_reference_t<T>>)

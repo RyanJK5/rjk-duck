@@ -46,6 +46,14 @@ static_assert(rjk::satisfies<MyStruct, Fooable>);
 static_assert(!rjk::satisfies<MyOtherStruct, Fooable>);
 ```
 
+`rjk::why_not` says why a type doesn't satisfy its traits, as a `static_assert` message:
+
+```c++
+static_assert(rjk::satisfies<MyOtherStruct, Fooable>, rjk::why_not<MyOtherStruct, Fooable>);
+// error: static assertion failed: 'MyOtherStruct' doesn't satisfy 'Fooable': 'foo' can't be
+// called with the trait's parameters
+```
+
 ## Copyability
 
 If a trait has an **user-declared** default copy constructor,

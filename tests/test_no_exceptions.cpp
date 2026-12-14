@@ -20,6 +20,8 @@ struct HasFoo {
 };
 
 static_assert(rjk::satisfies<HasFoo, Fooable>);
+static_assert(rjk::why_not<HasFoo, Fooable>.empty());
+static_assert(rjk::why_not<int, Fooable>.ends_with("'foo' is not a member"));
 static_assert(!rjk::trait<StaticFooable>);
 static_assert(!rjk::satisfies<HasFoo, StaticFooable>);
 

@@ -31,10 +31,6 @@ private:
 public:
     using allocator_type = storage_t::allocator_type;
 
-    template <typename T>
-        requires(!detail::duck_type<T> && !satisfies<T, Traits...>)
-    constexpr duck(T&& obj) = delete ("'T' does not satisfy 'Traits...'");
-
     // Constructor from object
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
@@ -71,11 +67,6 @@ public:
         noexcept(storage_t{alloc, std::declval<Duck>().m_underlying}))
         : m_underlying(alloc, std::forward<Duck>(d).m_underlying) {}
 
-    template <typename T, typename... Args>
-        requires(!satisfies<T, Traits...>)
-    constexpr explicit duck(std::in_place_type_t<T>,
-                            Args&&... args) = delete ("'T' does not satisfy 'Traits...'");
-
     // In-place constructor
     template <typename T, typename... Args>
         requires(satisfies<T, Traits...> && std::default_initializable<allocator_type>)
@@ -90,11 +81,6 @@ public:
                             std::in_place_type_t<T>,
                             Args&&... args) noexcept(nothrow_constructor<T, Args...>)
         : m_underlying(alloc, std::in_place_type<T>, std::forward<Args>(args)...) {}
-
-    template <typename T, typename U, typename... Args>
-        requires(!satisfies<T, Traits...>)
-    constexpr explicit duck(std::in_place_type_t<T>, std::initializer_list<U> il,
-                            Args&&... args) = delete ("'T' does not satisfy 'Traits...'");
 
     // Init list constructor
     template <typename T, typename U, typename... Args>
@@ -112,10 +98,6 @@ public:
         std::initializer_list<U> il,
         Args&&... args) noexcept(nothrow_constructor<T, std::initializer_list<U>, Args...>)
         : m_underlying(alloc, std::in_place_type<T>, il, std::forward<Args>(args)...) {}
-
-    template <typename T>
-        requires(!std::same_as<std::decay_t<T>, duck> && !satisfies<T, Traits...>)
-    constexpr duck& operator=(T&& obj) = delete ("'T' does not satisfy 'Traits...'");
 
     template <typename T>
         requires(!std::same_as<std::decay_t<T>, duck> && satisfies<T, Traits...>)
