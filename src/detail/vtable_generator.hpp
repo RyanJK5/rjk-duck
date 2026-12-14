@@ -26,6 +26,15 @@ consteval bool is_rtti_trait(std::meta::info trait) {
     return is_base_of_type(^^rtti, remove_const(trait));
 }
 
+consteval bool has_copy_constructor(std::span<const std::meta::info> members) {
+    for (const auto member : members) {
+        if (is_copy_constructor(member)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 consteval std::string index_to_slot_name(std::integral auto trait_index,
                                          std::integral auto member_index) {
     return "slot_" + index_to_string(trait_index) + "_" + index_to_string(member_index);
@@ -117,10 +126,7 @@ struct vtable_generator {
 
     constexpr static auto traits = define_static_array(std::vector<std::meta::info>{^^Traits...});
 
-    constexpr static auto can_copy =
-        (std::ranges::any_of(members_for<Traits>,
-                             [](auto member) { return is_copy_constructor(member); }) ||
-         ...);
+    constexpr static auto can_copy = (has_copy_constructor(members_for<Traits>) || ...);
     constexpr static auto is_mutable = (!std::is_const_v<Traits> || ...);
 
     constexpr static bool is_single = sizeof...(Traits) == 1uz;
@@ -164,8 +170,11 @@ struct vtable_generator {
 
     consteval static std::size_t const_part_index(std::meta::info member) {
         const auto& const_members = members_for<const Traits...[0]>;
-        return static_cast<std::size_t>(
-            std::ranges::distance(const_members.begin(), std::ranges::find(const_members, member)));
+        std::size_t index{};
+        while (index < const_members.size() && const_members[index] != member) {
+            ++index;
+        }
+        return index;
     }
 
     consteval {
@@ -181,13 +190,14 @@ struct vtable_generator {
         }
 
         if constexpr (is_single) {
-            for (const auto [index, member] : std::views::enumerate(members_for<Traits...[0]>)) {
+            for (std::size_t index{}; index < members_for<Traits...[0]>.size(); ++index) {
+                const auto member = members_for<Traits...[0]>[index];
                 if (is_user_provided(member) && !in_const_part(member)) {
                     members.push_back(make_vtable_member(member, index_to_slot_name(0uz, index)));
                 }
             }
         } else {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 members.push_back(data_member_spec(
                     ^^typename vtable_generator<Traits... [trait_index]>::view_table,
                     { .name = trait_name(trait_index) }));
@@ -243,7 +253,7 @@ struct vtable_generator {
                                                {.name = "to_const"}));
         }
         if constexpr (!is_single) {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 members.push_back(data_member_spec(
                     ^^const typename vtable_generator<Traits... [trait_index]>::owning_table*,
                     { .name = to_trait_name(trait_index) }));
@@ -252,9 +262,9 @@ struct vtable_generator {
 
         // A duck calls through these rather than the view slots, so a call
         // doesn't have to look up where the object is.
-        template for (constexpr auto trait_index : std::views::indices(traits.size())) {
-            for (const auto [index, member] :
-                 std::views::enumerate(members_for<Traits...[trait_index]>)) {
+        template for (constexpr auto trait_index : indices<traits.size()>) {
+            for (std::size_t index{}; index < members_for<Traits...[trait_index]>.size(); ++index) {
+                const auto member = members_for<Traits...[trait_index]>[index];
                 if (is_user_provided(member)) {
                     members.push_back(make_vtable_member(
                         member, index_to_slot_name(trait_index, index), ^^storage_type));
@@ -306,8 +316,13 @@ struct vtable_generator {
         } else if constexpr (has_const_part) {
             return const_generator::identity_table(table.const_part);
         } else {
-            constexpr static auto index = static_cast<std::size_t>(
-                std::ranges::find_if(traits, is_rtti_trait) - traits.begin());
+            constexpr static auto index = [] {
+                std::size_t i{};
+                while (!is_rtti_trait(traits[i])) {
+                    ++i;
+                }
+                return i;
+            }();
             constexpr static auto sub = field_named(^^view_table, trait_name(index)).value();
             return vtable_generator<Traits...[index]>::identity_table(table.[:sub:]);
         }
@@ -357,11 +372,14 @@ struct vtable_generator {
         requires((std::same_as<Traits, Trait> || ...) ||
                  (std::same_as<Traits, std::remove_const_t<Trait>> || ...))
     constexpr static const auto* convert(const auto* table) noexcept {
-        constexpr static auto trait_itr = std::ranges::find_if(
-            traits, [](auto trait) { return trait == ^^Trait || add_const(trait) == ^^Trait; });
-        constexpr static auto index =
-            static_cast<std::size_t>(std::ranges::distance(traits.begin(), trait_itr));
-        constexpr static auto should_constify = is_const(*trait_itr) != is_const(^^Trait);
+        constexpr static auto index = [] {
+            std::size_t i{};
+            while ((traits[i] != ^^Trait) && (add_const(traits[i]) != ^^Trait)) {
+                ++i;
+            }
+            return i;
+        }();
+        constexpr static auto should_constify = is_const(traits[index]) != is_const(^^Trait);
 
         const auto* narrowed = [&] {
             if constexpr (is_single) {
@@ -409,7 +427,7 @@ struct vtable_generator {
             table.const_part = const_generator::null_vtable;
         }
         if constexpr (!is_single) {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 constexpr static auto sub =
                     field_named(^^view_table, trait_name(trait_index)).value();
                 table.[:sub:] = vtable_generator<Traits...[trait_index]>::null_vtable;
@@ -430,7 +448,7 @@ struct vtable_generator {
             table.to_const = &const_generator::null_owning_vtable;
         }
         if constexpr (!is_single) {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 constexpr static auto field =
                     field_named(^^owning_table, to_trait_name(trait_index)).value();
                 table.[:field:] = &vtable_generator<Traits...[trait_index]>::null_owning_vtable;
@@ -528,8 +546,7 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
     }
 
     if constexpr (is_single) {
-        template for (constexpr auto index :
-                      std::views::indices(members_for<Traits...[0]>.size())) {
+        template for (constexpr auto index : indices<members_for<Traits...[0]>.size()>) {
             constexpr static auto member = members_for<Traits...[0]>[index];
             if constexpr (is_user_provided(member) && !in_const_part(member) &&
                           !is_copy_constructor(member)) {
@@ -546,7 +563,7 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
             }
         }
     } else {
-        template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+        template for (constexpr auto trait_index : indices<traits.size()>) {
             constexpr static auto sub = field_named(^^view_table, trait_name(trait_index)).value();
             table.[:sub:] = vtable_generator<Traits...[trait_index]>::template view_vtable<T>;
         }
@@ -569,7 +586,7 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
         table.to_const = &const_generator::template owning_vtable<T>;
     }
     if constexpr (!is_single) {
-        template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+        template for (constexpr auto trait_index : indices<traits.size()>) {
             constexpr static auto field =
                 field_named(^^owning_table, to_trait_name(trait_index)).value();
             table.[:field:] = &vtable_generator<Traits...[trait_index]>::template owning_vtable<T>;
@@ -577,9 +594,8 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
     }
 
     using access = storage_access<storage_type, fits_buffer<T>>;
-    template for (constexpr auto trait_index : std::views::indices(traits.size())) {
-        template for (constexpr auto index :
-                      std::views::indices(members_for<Traits...[trait_index]>.size())) {
+    template for (constexpr auto trait_index : indices<traits.size()>) {
+        template for (constexpr auto index : indices<members_for<Traits...[trait_index]>.size()>) {
             constexpr static auto member = members_for<Traits...[trait_index]>[index];
             if constexpr (is_user_provided(member) && !is_copy_constructor(member)) {
                 constexpr static auto field =

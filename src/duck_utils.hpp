@@ -6,8 +6,11 @@
 #include "detail/flag_enum.hpp"
 #include "detail/flag.hpp"
 
+#include <concepts>
 #include <cstddef>
 #include <optional>
+#include <string_view>
+#include <type_traits>
 
 namespace rjk {
 
@@ -53,25 +56,20 @@ template <typename T,
 struct like {};
 
 template <meta_predicate auto... Predicates>
-constexpr inline auto all_of =
-    [](std::meta::info member) { return (std::invoke(Predicates, member) && ...); };
+constexpr inline auto all_of = [](std::meta::info member) { return (Predicates(member) && ...); };
 
 template <meta_predicate auto... Predicates>
-constexpr inline auto any_of =
-    [](std::meta::info member) { return (std::invoke(Predicates, member) || ...); };
+constexpr inline auto any_of = [](std::meta::info member) { return (Predicates(member) || ...); };
 
 template <meta_predicate auto... Predicates>
-constexpr inline auto none_of =
-    [](std::meta::info member) { return !(std::invoke(Predicates, member) || ...); };
+constexpr inline auto none_of = [](std::meta::info member) { return !(Predicates(member) || ...); };
 
 template <detail::fixed_string... Whitelist>
 constexpr inline auto include = [](std::meta::info member) {
     if (!has_identifier(member)) {
         return false;
     }
-    const auto whitelist = std::array<detail::fixed_string, sizeof...(Whitelist)>{Whitelist...} |
-                           std::views::transform([](auto str) { return std::string_view{str}; });
-    return std::ranges::contains(whitelist, identifier_of(member));
+    return ((std::string_view{Whitelist} == identifier_of(member)) || ...);
 };
 
 template <detail::fixed_string... Blacklist>
@@ -80,9 +78,7 @@ constexpr inline auto exclude = [](std::meta::info member) {
         return true;
     }
 
-    const auto blacklist = std::array<detail::fixed_string, sizeof...(Blacklist)>{Blacklist...} |
-                           std::views::transform([](auto str) { return std::string_view{str}; });
-    return !std::ranges::contains(blacklist, identifier_of(member));
+    return !((std::string_view{Blacklist} == identifier_of(member)) || ...);
 };
 
 // Passed as a trait to rjk::duck to allow copying.

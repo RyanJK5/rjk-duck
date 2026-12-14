@@ -1,7 +1,8 @@
 #ifndef RJK_FLAG_ENUM_HPP
 #define RJK_FLAG_ENUM_HPP
 
-#include <ranges>
+#include <meta>
+#include <type_traits>
 #include <utility>
 
 namespace rjk::detail {

@@ -11,8 +11,6 @@
 #include "detail/meta_util.hpp"
 #include "duck_utils.hpp"
 
-#include <functional>
-
 namespace rjk::detail {
 
 struct member_info {

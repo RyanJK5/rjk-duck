@@ -4,7 +4,7 @@
 #include "detail/duck_base.hpp"
 
 #include <cassert>
-#include <stdexcept>
+#include <exception>
 
 namespace rjk {
 class bad_duck_access final : public std::exception {

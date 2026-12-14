@@ -12,7 +12,10 @@
 #include "detail/overload_resolution.hpp"
 
 #include <array>
-#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace rjk::detail {
 consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait);

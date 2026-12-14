@@ -6,7 +6,6 @@
 #ifndef RJK_DUCK_HPP
 #define RJK_DUCK_HPP
 
-#include <algorithm>
 #include <cassert>
 #include <array>
 #include <concepts>
@@ -374,7 +373,8 @@ struct fixed_string {
 #ifndef RJK_FLAG_ENUM_HPP
 #define RJK_FLAG_ENUM_HPP
 
-#include <ranges>
+#include <meta>
+#include <type_traits>
 #include <utility>
 
 namespace rjk::detail {
@@ -590,9 +590,9 @@ consteval void display_error(std::string_view message, [[maybe_unused]] std::met
 #ifndef RJK_META_UTIL_HPP
 #define RJK_META_UTIL_HPP
 
-#include <functional>
+#include <array>
+#include <concepts>
 #include <meta>
-#include <ranges>
 #include <span>
 #include <vector>
 
@@ -629,6 +629,16 @@ consteval std::vector<std::meta::info> family_tree_for(std::meta::info class_typ
 
     return recursive_search(class_type, [](auto base) { return std::vector{base}; }, ctx);
 }
+
+// 0, 1, ..., N - 1, to expand over with template for.
+template <std::size_t N>
+constexpr inline auto indices = [] {
+    std::array<std::size_t, N> is{};
+    for (std::size_t i{}; i < N; ++i) {
+        is[i] = i;
+    }
+    return is;
+}();
 
 consteval std::vector<std::meta::info> parameter_types_of(std::meta::info function) {
     std::vector<std::meta::info> types{};
@@ -695,11 +705,9 @@ consteval std::string index_to_string(IndexT index) {
         return std::string{'0'};
     std::string digits{};
     while (index > zero) {
-
-        digits += ('0' + static_cast<char>(index % ten));
+        digits.insert(digits.begin(), '0' + static_cast<char>(index % ten));
         index /= ten;
     }
-    std::ranges::reverse(digits);
     return digits;
 }
 
@@ -774,8 +782,11 @@ consteval bool is_flag_set(std::meta::info entity, Flag) {
 
 /*** End of inlined file: flag.hpp ***/
 
+#include <concepts>
 #include <cstddef>
 #include <optional>
+#include <string_view>
+#include <type_traits>
 
 namespace rjk {
 
@@ -821,25 +832,20 @@ template <typename T,
 struct like {};
 
 template <meta_predicate auto... Predicates>
-constexpr inline auto all_of =
-    [](std::meta::info member) { return (std::invoke(Predicates, member) && ...); };
+constexpr inline auto all_of = [](std::meta::info member) { return (Predicates(member) && ...); };
 
 template <meta_predicate auto... Predicates>
-constexpr inline auto any_of =
-    [](std::meta::info member) { return (std::invoke(Predicates, member) || ...); };
+constexpr inline auto any_of = [](std::meta::info member) { return (Predicates(member) || ...); };
 
 template <meta_predicate auto... Predicates>
-constexpr inline auto none_of =
-    [](std::meta::info member) { return !(std::invoke(Predicates, member) || ...); };
+constexpr inline auto none_of = [](std::meta::info member) { return !(Predicates(member) || ...); };
 
 template <detail::fixed_string... Whitelist>
 constexpr inline auto include = [](std::meta::info member) {
     if (!has_identifier(member)) {
         return false;
     }
-    const auto whitelist = std::array<detail::fixed_string, sizeof...(Whitelist)>{Whitelist...} |
-                           std::views::transform([](auto str) { return std::string_view{str}; });
-    return std::ranges::contains(whitelist, identifier_of(member));
+    return ((std::string_view{Whitelist} == identifier_of(member)) || ...);
 };
 
 template <detail::fixed_string... Blacklist>
@@ -848,9 +854,7 @@ constexpr inline auto exclude = [](std::meta::info member) {
         return true;
     }
 
-    const auto blacklist = std::array<detail::fixed_string, sizeof...(Blacklist)>{Blacklist...} |
-                           std::views::transform([](auto str) { return std::string_view{str}; });
-    return !std::ranges::contains(blacklist, identifier_of(member));
+    return !((std::string_view{Blacklist} == identifier_of(member)) || ...);
 };
 
 // Passed as a trait to rjk::duck to allow copying.
@@ -912,8 +916,6 @@ struct options {
 
 #endif
 /*** End of inlined file: duck_utils.hpp ***/
-
-#include <functional>
 
 namespace rjk::detail {
 
@@ -1271,7 +1273,10 @@ concept set_satisfies = [] consteval {
 /*** End of inlined file: overload_resolution.hpp ***/
 
 #include <array>
-#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace rjk::detail {
 consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait);
@@ -2075,9 +2080,9 @@ constexpr std::string_view why_not = [] consteval -> std::string_view {
 #ifndef RJK_DUCK_BASE_HPP
 #define RJK_DUCK_BASE_HPP
 
-#include <functional>
 #include <meta>
-#include <ranges>
+#include <string>
+#include <vector>
 
 
 /*** Start of inlined file: vtable_generator.hpp ***/
@@ -2377,6 +2382,15 @@ consteval bool is_rtti_trait(std::meta::info trait) {
     return is_base_of_type(^^rtti, remove_const(trait));
 }
 
+consteval bool has_copy_constructor(std::span<const std::meta::info> members) {
+    for (const auto member : members) {
+        if (is_copy_constructor(member)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 consteval std::string index_to_slot_name(std::integral auto trait_index,
                                          std::integral auto member_index) {
     return "slot_" + index_to_string(trait_index) + "_" + index_to_string(member_index);
@@ -2468,10 +2482,7 @@ struct vtable_generator {
 
     constexpr static auto traits = define_static_array(std::vector<std::meta::info>{^^Traits...});
 
-    constexpr static auto can_copy =
-        (std::ranges::any_of(members_for<Traits>,
-                             [](auto member) { return is_copy_constructor(member); }) ||
-         ...);
+    constexpr static auto can_copy = (has_copy_constructor(members_for<Traits>) || ...);
     constexpr static auto is_mutable = (!std::is_const_v<Traits> || ...);
 
     constexpr static bool is_single = sizeof...(Traits) == 1uz;
@@ -2515,8 +2526,11 @@ struct vtable_generator {
 
     consteval static std::size_t const_part_index(std::meta::info member) {
         const auto& const_members = members_for<const Traits...[0]>;
-        return static_cast<std::size_t>(
-            std::ranges::distance(const_members.begin(), std::ranges::find(const_members, member)));
+        std::size_t index{};
+        while (index < const_members.size() && const_members[index] != member) {
+            ++index;
+        }
+        return index;
     }
 
     consteval {
@@ -2532,13 +2546,14 @@ struct vtable_generator {
         }
 
         if constexpr (is_single) {
-            for (const auto [index, member] : std::views::enumerate(members_for<Traits...[0]>)) {
+            for (std::size_t index{}; index < members_for<Traits...[0]>.size(); ++index) {
+                const auto member = members_for<Traits...[0]>[index];
                 if (is_user_provided(member) && !in_const_part(member)) {
                     members.push_back(make_vtable_member(member, index_to_slot_name(0uz, index)));
                 }
             }
         } else {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 members.push_back(data_member_spec(
                     ^^typename vtable_generator<Traits... [trait_index]>::view_table,
                     { .name = trait_name(trait_index) }));
@@ -2594,7 +2609,7 @@ struct vtable_generator {
                                                {.name = "to_const"}));
         }
         if constexpr (!is_single) {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 members.push_back(data_member_spec(
                     ^^const typename vtable_generator<Traits... [trait_index]>::owning_table*,
                     { .name = to_trait_name(trait_index) }));
@@ -2603,9 +2618,9 @@ struct vtable_generator {
 
         // A duck calls through these rather than the view slots, so a call
         // doesn't have to look up where the object is.
-        template for (constexpr auto trait_index : std::views::indices(traits.size())) {
-            for (const auto [index, member] :
-                 std::views::enumerate(members_for<Traits...[trait_index]>)) {
+        template for (constexpr auto trait_index : indices<traits.size()>) {
+            for (std::size_t index{}; index < members_for<Traits...[trait_index]>.size(); ++index) {
+                const auto member = members_for<Traits...[trait_index]>[index];
                 if (is_user_provided(member)) {
                     members.push_back(make_vtable_member(
                         member, index_to_slot_name(trait_index, index), ^^storage_type));
@@ -2657,8 +2672,13 @@ struct vtable_generator {
         } else if constexpr (has_const_part) {
             return const_generator::identity_table(table.const_part);
         } else {
-            constexpr static auto index = static_cast<std::size_t>(
-                std::ranges::find_if(traits, is_rtti_trait) - traits.begin());
+            constexpr static auto index = [] {
+                std::size_t i{};
+                while (!is_rtti_trait(traits[i])) {
+                    ++i;
+                }
+                return i;
+            }();
             constexpr static auto sub = field_named(^^view_table, trait_name(index)).value();
             return vtable_generator<Traits...[index]>::identity_table(table.[:sub:]);
         }
@@ -2708,11 +2728,14 @@ struct vtable_generator {
         requires((std::same_as<Traits, Trait> || ...) ||
                  (std::same_as<Traits, std::remove_const_t<Trait>> || ...))
     constexpr static const auto* convert(const auto* table) noexcept {
-        constexpr static auto trait_itr = std::ranges::find_if(
-            traits, [](auto trait) { return trait == ^^Trait || add_const(trait) == ^^Trait; });
-        constexpr static auto index =
-            static_cast<std::size_t>(std::ranges::distance(traits.begin(), trait_itr));
-        constexpr static auto should_constify = is_const(*trait_itr) != is_const(^^Trait);
+        constexpr static auto index = [] {
+            std::size_t i{};
+            while ((traits[i] != ^^Trait) && (add_const(traits[i]) != ^^Trait)) {
+                ++i;
+            }
+            return i;
+        }();
+        constexpr static auto should_constify = is_const(traits[index]) != is_const(^^Trait);
 
         const auto* narrowed = [&] {
             if constexpr (is_single) {
@@ -2760,7 +2783,7 @@ struct vtable_generator {
             table.const_part = const_generator::null_vtable;
         }
         if constexpr (!is_single) {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 constexpr static auto sub =
                     field_named(^^view_table, trait_name(trait_index)).value();
                 table.[:sub:] = vtable_generator<Traits...[trait_index]>::null_vtable;
@@ -2781,7 +2804,7 @@ struct vtable_generator {
             table.to_const = &const_generator::null_owning_vtable;
         }
         if constexpr (!is_single) {
-            template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+            template for (constexpr auto trait_index : indices<traits.size()>) {
                 constexpr static auto field =
                     field_named(^^owning_table, to_trait_name(trait_index)).value();
                 table.[:field:] = &vtable_generator<Traits...[trait_index]>::null_owning_vtable;
@@ -2879,8 +2902,7 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
     }
 
     if constexpr (is_single) {
-        template for (constexpr auto index :
-                      std::views::indices(members_for<Traits...[0]>.size())) {
+        template for (constexpr auto index : indices<members_for<Traits...[0]>.size()>) {
             constexpr static auto member = members_for<Traits...[0]>[index];
             if constexpr (is_user_provided(member) && !in_const_part(member) &&
                           !is_copy_constructor(member)) {
@@ -2897,7 +2919,7 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
             }
         }
     } else {
-        template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+        template for (constexpr auto trait_index : indices<traits.size()>) {
             constexpr static auto sub = field_named(^^view_table, trait_name(trait_index)).value();
             table.[:sub:] = vtable_generator<Traits...[trait_index]>::template view_vtable<T>;
         }
@@ -2920,7 +2942,7 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
         table.to_const = &const_generator::template owning_vtable<T>;
     }
     if constexpr (!is_single) {
-        template for (constexpr auto trait_index : std::views::indices(traits.size())) {
+        template for (constexpr auto trait_index : indices<traits.size()>) {
             constexpr static auto field =
                 field_named(^^owning_table, to_trait_name(trait_index)).value();
             table.[:field:] = &vtable_generator<Traits...[trait_index]>::template owning_vtable<T>;
@@ -2928,9 +2950,8 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
     }
 
     using access = storage_access<storage_type, fits_buffer<T>>;
-    template for (constexpr auto trait_index : std::views::indices(traits.size())) {
-        template for (constexpr auto index :
-                      std::views::indices(members_for<Traits...[trait_index]>.size())) {
+    template for (constexpr auto trait_index : indices<traits.size()>) {
+        template for (constexpr auto index : indices<members_for<Traits...[trait_index]>.size()>) {
             constexpr static auto member = members_for<Traits...[trait_index]>[index];
             if constexpr (is_user_provided(member) && !is_copy_constructor(member)) {
                 constexpr static auto field =
@@ -2993,12 +3014,12 @@ private:
     consteval {
         std::vector<std::meta::info> members{};
 
-        template for (constexpr auto trait_index :
-                      std::views::indices(VtableGenerator::traits.size())) {
+        template for (constexpr auto trait_index : indices<VtableGenerator::traits.size()>) {
             // clang-format off
             const auto& trait_members = members_for<typename [: VtableGenerator::traits[trait_index] :]>;
             // clang-format on
-            for (const auto [index, member] : std::views::enumerate(trait_members)) {
+            for (std::size_t index{}; index < trait_members.size(); ++index) {
+                const auto member = trait_members[index];
                 if (!is_user_provided(member)) {
                     continue;
                 }
@@ -3149,7 +3170,6 @@ private:
 
 #include <meta>
 
-#include <algorithm>
 #include <concepts>
 #include <meta>
 #include <type_traits>
@@ -3164,11 +3184,16 @@ consteval static bool is_duck_view(std::meta::info type) {
 template <typename T, typename Duck>
 concept valid_duck_and_type =
     (is_duck_type(^^Duck) &&
-     extract<bool>(
-         substitute(^^satisfies, std::views::concat(std::views::single(^^T),
-                                                    template_arguments_of(decay(^^Duck))))));
+     extract<bool>(substitute(^^satisfies, with_first(^^T, template_arguments_of(decay(^^Duck))))));
 
 // Whether one of Duck's traits is or derives from rjk::rtti.
+consteval std::vector<std::meta::info> add_const_to_all(std::vector<std::meta::info> types) {
+    for (auto& type : types) {
+        type = add_const(type);
+    }
+    return types;
+}
+
 consteval bool has_rtti(std::meta::info duck) {
     for (const auto trait : template_arguments_of(decay(duck))) {
         if (is_rtti_trait(trait)) {
@@ -3200,9 +3225,8 @@ struct subsumption_utils {
     constexpr static bool can_convert_from = [] consteval {
         constexpr auto duck_t = decay(^^Duck);
         using dest_gen = [:make_vtable_generator(duck_t):];
-        using const_dest_gen = [:make_vtable_generator(template_arguments_of(duck_t) |
-                                                       std::views::transform(std::meta::add_const) |
-                                                       std::ranges::to<std::vector>()):];
+        using const_dest_gen = [:make_vtable_generator(
+                                     add_const_to_all(template_arguments_of(duck_t))):];
 
         if (duck_t == ^^SelfDuck) {
             return false;
@@ -3213,10 +3237,13 @@ struct subsumption_utils {
         } else if constexpr (sizeof...(Traits) == 1UZ) {
             // A const trait accepts either constness; a mutable one needs a mutable source trait.
             constexpr static auto self_trait = traits[0UZ];
-            return std::ranges::any_of(template_arguments_of(duck_t), [](auto t) {
-                return is_const(self_trait) ? remove_const(t) == remove_const(self_trait)
-                                            : t == self_trait;
-            });
+            for (const auto t : template_arguments_of(duck_t)) {
+                if (is_const(self_trait) ? remove_const(t) == remove_const(self_trait)
+                                         : t == self_trait) {
+                    return true;
+                }
+            }
+            return false;
         } else {
             return false;
         }
@@ -3237,9 +3264,8 @@ struct subsumption_utils {
 private:
     template <typename SrcGen>
     constexpr static const auto* convert_table(const auto* table) noexcept {
-        using const_src_gen = [:make_vtable_generator(template_arguments_of(^^SrcGen) |
-                                                      std::views::transform(std::meta::add_const) |
-                                                      std::ranges::to<std::vector>()):];
+        using const_src_gen = [:make_vtable_generator(
+                                    add_const_to_all(template_arguments_of(^^SrcGen))):];
 
         if constexpr (std::same_as<base_gen_t, SrcGen>) {
             return table;
@@ -3359,7 +3385,11 @@ protected:
                 }
 
                 const auto name = pretty_name_of(member);
-                if (!std::ranges::contains(names, name)) {
+                bool seen{false};
+                for (const auto& n : names) {
+                    seen = seen || n == name;
+                }
+                if (!seen) {
                     names.push_back(name);
                 }
             }
@@ -3370,14 +3400,15 @@ protected:
     consteval static std::meta::info overload_set_for([[maybe_unused]] std::string_view name) {
         std::vector<std::meta::info> wrappers{};
 
-        template for (constexpr auto trait_index : std::views::indices(sizeof...(Traits))) {
+        template for (constexpr auto trait_index : indices<sizeof...(Traits)>) {
             std::vector<std::ptrdiff_t> const_indices{};
             bool has_mutable{false};
             const auto is_mutable_view =
                 is_duck_view(^^Derived) && !is_const(vtable_gen_t::traits[trait_index]);
 
             const auto& members = members_for<Traits...[trait_index]>;
-            for (const auto [index, member] : std::views::enumerate(members)) {
+            for (std::ptrdiff_t index{}; index < std::ssize(members); ++index) {
+                const auto member = members[static_cast<std::size_t>(index)];
                 if (!is_user_provided(member) || pretty_name_of(member) != name) {
                     continue;
                 }
@@ -3459,7 +3490,7 @@ using make_duck_base_t = [:make_duck_base(^^Duck):];
 /*** End of inlined file: duck_base.hpp ***/
 
 #include <cassert>
-#include <stdexcept>
+#include <exception>
 
 namespace rjk {
 class bad_duck_access final : public std::exception {

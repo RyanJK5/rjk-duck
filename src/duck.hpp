@@ -1,7 +1,6 @@
 #ifndef RJK_DUCK_HPP
 #define RJK_DUCK_HPP
 
-#include <algorithm>
 #include <cassert>
 #include <array>
 #include <concepts>

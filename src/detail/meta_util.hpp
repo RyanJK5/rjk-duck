@@ -1,9 +1,9 @@
 #ifndef RJK_META_UTIL_HPP
 #define RJK_META_UTIL_HPP
 
-#include <functional>
+#include <array>
+#include <concepts>
 #include <meta>
-#include <ranges>
 #include <span>
 #include <vector>
 
@@ -40,6 +40,16 @@ consteval std::vector<std::meta::info> family_tree_for(std::meta::info class_typ
 
     return recursive_search(class_type, [](auto base) { return std::vector{base}; }, ctx);
 }
+
+// 0, 1, ..., N - 1, to expand over with template for.
+template <std::size_t N>
+constexpr inline auto indices = [] {
+    std::array<std::size_t, N> is{};
+    for (std::size_t i{}; i < N; ++i) {
+        is[i] = i;
+    }
+    return is;
+}();
 
 consteval std::vector<std::meta::info> parameter_types_of(std::meta::info function) {
     std::vector<std::meta::info> types{};
@@ -106,11 +116,9 @@ consteval std::string index_to_string(IndexT index) {
         return std::string{'0'};
     std::string digits{};
     while (index > zero) {
-
-        digits += ('0' + static_cast<char>(index % ten));
+        digits.insert(digits.begin(), '0' + static_cast<char>(index % ten));
         index /= ten;
     }
-    std::ranges::reverse(digits);
     return digits;
 }
 
