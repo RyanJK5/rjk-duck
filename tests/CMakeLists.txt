@@ -41,6 +41,8 @@ add_executable(rjk_duck_tests test_operators.cpp
 target_compile_options(rjk_duck_tests PRIVATE
     -Werror -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wno-error=maybe-uninitialized)
 target_link_libraries(rjk_duck_tests PRIVATE rjk::duck GTest::gtest_main)
+# Every test TU includes both; parsing them once saves seconds per TU.
+target_precompile_headers(rjk_duck_tests PRIVATE <rjk/duck.hpp> <gtest/gtest.h>)
 
 if(RJK_DUCK_SANITIZE)
     # The null, alignment and vptr checks are disabled because GCC trunk
