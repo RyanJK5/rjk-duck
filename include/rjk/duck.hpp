@@ -1935,7 +1935,7 @@ consteval std::string function_mismatch(std::meta::info type, std::meta::info tr
         return name + (hidden ? " is not public" : " is not a member");
     }
     if (function_lookup_rule_for(trait) == lookup_rule::strict) {
-        return name + " doesn't match exactly, as lookup_rule::strict requires";
+        return name + " doesn't match exactly (required by lookup_rule::strict)";
     }
 
     const auto sig = type_of(member);
