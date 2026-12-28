@@ -1,0 +1,57 @@
+name: Build GCC trunk
+
+# Builds the weekly GCC trunk snapshot with release checking and caches it for
+# setup-gcc-trunk. Caches saved on master are visible to every branch.
+on:
+  schedule:
+    # Snapshots are published on Sundays.
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Resolve the latest snapshot
+        id: meta
+        run: |
+          name=$(curl -sSL --fail https://gcc.gnu.org/pub/gcc/snapshots/LATEST-17/ | grep -oE 'gcc-17-[0-9]{8}' | head -1)
+          test -n "$name"
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+
+      - name: Look for an existing build
+        id: cached
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/gcc-latest
+          key: gcc-release-checking-${{ steps.meta.outputs.name }}
+          lookup-only: true
+
+      - name: Build
+        if: steps.cached.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libgmp-dev libmpfr-dev libmpc-dev
+          curl -sSL --fail "https://gcc.gnu.org/pub/gcc/snapshots/LATEST-17/${{ steps.meta.outputs.name }}.tar.xz" | tar xJ
+          sudo mkdir -p /opt/gcc-latest && sudo chown "$USER" /opt/gcc-latest
+          mkdir build && cd build
+          "../${{ steps.meta.outputs.name }}/configure" --prefix=/opt/gcc-latest \
+            --enable-languages=c,c++ --enable-checking=release \
+            --disable-bootstrap --disable-multilib
+          make -j"$(nproc)"
+          make install-strip
+
+      - name: Check -freflection works
+        if: steps.cached.outputs.cache-hit != 'true'
+        run: |
+          printf '#include <meta>\nint main() { return std::meta::identifier_of(^^main).size() == 4 ? 0 : 1; }\n' > t.cpp
+          /opt/gcc-latest/bin/g++ -std=c++26 -freflection t.cpp -o t
+          LD_LIBRARY_PATH=/opt/gcc-latest/lib64 ./t
+
+      - name: Save
+        if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/gcc-latest
+          key: gcc-release-checking-${{ steps.meta.outputs.name }}

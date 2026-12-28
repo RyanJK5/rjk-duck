@@ -1,13 +1,30 @@
 name: Set up GCC trunk
 description: >
-  Install today's GCC trunk snapshot (gcc-latest from kayari.org, needed for
-  -freflection) to /opt/gcc-latest, plus ninja. Puts g++ on PATH and the
-  runtime libraries on LD_LIBRARY_PATH.
+  Install GCC trunk (needed for -freflection) to /opt/gcc-latest, plus ninja.
+  Prefers the release-checking build that gcc-trunk.yml caches, and falls back
+  to kayari.org's gcc-latest snapshot. Puts g++ on PATH and the runtime
+  libraries on LD_LIBRARY_PATH.
 
 runs:
   using: composite
   steps:
+    # Trunk snapshots keep GCC's internal consistency checks on, which make
+    # compiling the tests about 1.7x slower than a release-checking build.
+    - name: Prepare /opt/gcc-latest
+      shell: bash
+      run: sudo mkdir -p /opt/gcc-latest && sudo chown "$USER" /opt/gcc-latest
+
+    - name: Restore release-checking GCC
+      id: release
+      uses: actions/cache/restore@v4
+      with:
+        path: /opt/gcc-latest
+        # Only the prefix matches, so this restores the newest build.
+        key: gcc-release-checking-
+        restore-keys: gcc-release-checking-
+
     - name: Resolve today's snapshot
+      if: steps.release.outputs.cache-matched-key == ''
       id: meta
       shell: bash
       run: |
@@ -16,6 +33,7 @@ runs:
         echo "filename=$(basename "${real_url}")" >> "$GITHUB_OUTPUT"
 
     - name: Cache .deb
+      if: steps.release.outputs.cache-matched-key == ''
       id: cache-deb
       uses: actions/cache@v4
       with:
@@ -23,15 +41,22 @@ runs:
         key: gcc-latest-${{ steps.meta.outputs.filename }}
 
     - name: Download .deb
-      if: steps.cache-deb.outputs.cache-hit != 'true'
+      if: steps.release.outputs.cache-matched-key == '' && steps.cache-deb.outputs.cache-hit != 'true'
       shell: bash
       run: curl -sSL --fail -o gcc-latest.deb "${{ steps.meta.outputs.url }}"
 
-    - name: Install gcc-latest + ninja
+    - name: Install gcc-latest
+      if: steps.release.outputs.cache-matched-key == ''
       shell: bash
       run: |
         sudo dpkg -i gcc-latest.deb || true
         sudo apt-get update -y
-        sudo apt-get install -y -f ninja-build
+        sudo apt-get install -y -f
+
+    - name: Install ninja
+      shell: bash
+      run: |
+        sudo apt-get install -y ninja-build || { sudo apt-get update -y && sudo apt-get install -y ninja-build; }
         echo "/opt/gcc-latest/bin" >> "$GITHUB_PATH"
         echo "LD_LIBRARY_PATH=/opt/gcc-latest/lib64" >> "$GITHUB_ENV"
+        /opt/gcc-latest/bin/g++ --version | head -1
