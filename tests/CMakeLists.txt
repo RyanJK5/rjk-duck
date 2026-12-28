@@ -9,6 +9,10 @@ FetchContent_Declare(
 # googletest is only a test dependency; keep it out of `cmake --install`.
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
+# gtest's own code doesn't need optimizing, and -O3 makes gtest-all.cc one of
+# the slowest TUs.
+target_compile_options(gtest PRIVATE -O0)
+target_compile_options(gtest_main PRIVATE -O0)
 
 # Each line is one unity group when RJK_DUCK_UNITY_BUILD_TESTS is on. Every TU
 # pays several seconds for instantiations that duck.hpp itself triggers, so
