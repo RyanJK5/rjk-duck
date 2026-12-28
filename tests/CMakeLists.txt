@@ -31,6 +31,14 @@ set(test_groups
     "allocators/conversion.cpp allocators/extended_constructor.cpp allocators/valueless.cpp"
     "allocators/propagation.cpp allocators/exception_safety.cpp allocators/pmr.cpp")
 
+set(test_options
+    -Werror -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wno-error=maybe-uninitialized)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Collect garbage less often. GCC trunk snapshots collect at every chance,
+    # so this saves about a fifth of their time for about twice the memory.
+    list(APPEND test_options "SHELL:--param ggc-min-expand=100" "SHELL:--param ggc-min-heapsize=1048576")
+endif()
+
 add_executable(rjk_duck_tests)
 set(group_index 0)
 foreach(group IN LISTS test_groups)
@@ -43,8 +51,7 @@ set_target_properties(rjk_duck_tests PROPERTIES
     UNITY_BUILD ${RJK_DUCK_UNITY_BUILD_TESTS}
     UNITY_BUILD_MODE GROUP)
 
-target_compile_options(rjk_duck_tests PRIVATE
-    -Werror -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wno-error=maybe-uninitialized)
+target_compile_options(rjk_duck_tests PRIVATE ${test_options})
 target_link_libraries(rjk_duck_tests PRIVATE rjk::duck GTest::gtest_main)
 # Every test TU includes both; parsing them once saves seconds per TU.
 target_precompile_headers(rjk_duck_tests PRIVATE <rjk/duck.hpp> <gtest/gtest.h>)
@@ -69,14 +76,12 @@ endif()
 
 # Ducks without rjk::rtti must work without RTTI.
 add_executable(rjk_duck_tests_no_rtti test_no_rtti.cpp)
-target_compile_options(rjk_duck_tests_no_rtti PRIVATE -fno-rtti
-    -Werror -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wno-error=maybe-uninitialized)
+target_compile_options(rjk_duck_tests_no_rtti PRIVATE -fno-rtti ${test_options})
 target_link_libraries(rjk_duck_tests_no_rtti PRIVATE rjk::duck GTest::gtest_main)
 
 # Errors are reported by static_assert instead of a throw without exceptions.
 add_executable(rjk_duck_tests_no_exceptions test_no_exceptions.cpp)
-target_compile_options(rjk_duck_tests_no_exceptions PRIVATE -fno-exceptions
-    -Werror -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wno-error=maybe-uninitialized)
+target_compile_options(rjk_duck_tests_no_exceptions PRIVATE -fno-exceptions ${test_options})
 target_link_libraries(rjk_duck_tests_no_exceptions PRIVATE rjk::duck GTest::gtest_main)
 
 add_subdirectory(compile_fail)
