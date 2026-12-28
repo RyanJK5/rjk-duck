@@ -32,8 +32,7 @@ protected:
     struct vtable_function_wrapper;
 
     consteval static auto vtable_function_wrapper_for(std::meta::info member) {
-        const auto name = pretty_name_of(member);
-        const fixed_string str{std::string_view{name}};
+        const fixed_string str{pretty_name_of(member)};
         return substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(str)});
     }
 
@@ -102,8 +101,8 @@ protected:
     }
 
     // TODO: Rewrite using map / unordered_map once constexpr support is available
-    consteval static std::vector<std::string> group_by_name() {
-        std::vector<std::string> names{};
+    consteval static std::vector<std::string_view> group_by_name() {
+        std::vector<std::string_view> names{};
         template for (constexpr auto trait : vtable_gen_t::traits) {
             // clang-format off
             for (const auto member : members_for<typename [:trait:]>) {
@@ -114,7 +113,7 @@ protected:
 
                 const auto name = pretty_name_of(member);
                 bool seen{false};
-                for (const auto& n : names) {
+                for (const auto n : names) {
                     seen = seen || n == name;
                 }
                 if (!seen) {
@@ -169,7 +168,7 @@ protected:
     // This generates a unique vtable_function_wrapper for each overload set
     // in the tags.
     consteval {
-        for (const auto& name : group_by_name()) {
+        for (const auto name : group_by_name()) {
             const fixed_string fixed_str{name};
             const auto wrapper_type =
                 substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(fixed_str)});
@@ -190,7 +189,7 @@ protected:
     consteval static auto create_vtable_wrapper_impl() {
         const auto names = group_by_name();
         std::vector<std::meta::info> bases{};
-        for (const auto& name : names) {
+        for (const auto name : names) {
             const fixed_string fixed_str{name};
             bases.push_back(
                 substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(fixed_str)}));

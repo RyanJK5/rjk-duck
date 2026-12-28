@@ -40,6 +40,7 @@
 
 #include <array>
 #include <concepts>
+#include <initializer_list>
 #include <meta>
 #include <vector>
 
@@ -178,6 +179,35 @@ consteval std::string index_to_string(IndexT index) {
     return digits;
 }
 
+// prefix followed by the indices, separated by '_', e.g. "slot_0_1". Built in
+// a char array: each std::string operation is slow to constant-evaluate, and
+// these names are made for every table field.
+consteval std::string indexed_name(std::string_view prefix,
+                                   std::initializer_list<std::size_t> indices) {
+    char buffer[64]{};
+    std::size_t length{};
+    for (const auto c : prefix) {
+        buffer[length++] = c;
+    }
+    bool first{true};
+    for (auto index : indices) {
+        if (!first) {
+            buffer[length++] = '_';
+        }
+        first = false;
+        char digits[20]{};
+        std::size_t count{};
+        do {
+            digits[count++] = static_cast<char>('0' + index % 10uz);
+            index /= 10uz;
+        } while (index > 0uz);
+        while (count > 0uz) {
+            buffer[length++] = digits[--count];
+        }
+    }
+    return std::string(buffer, length);
+}
+
 consteval std::size_t string_to_index(std::string_view str) {
     std::size_t result{};
     for (const auto c : str) {
@@ -201,18 +231,9 @@ concept evaluate = Func(^^T);
 template <typename Ret, typename... Args>
 using make_func_t = Ret(Args...);
 
-template <std::meta::info Ret, std::meta::info... Args>
-// clang-format off
-using make_func_meta = make_func_t<typename [:Ret:], typename [:Args:]...>;
-// clang-format on
-
 // Creates a function type from its return type followed by its parameter types.
 consteval std::meta::info make_func(const std::vector<std::meta::info>& ret_and_args) {
-    std::vector<std::meta::info> template_args{};
-    for (const auto arg : ret_and_args) {
-        template_args.push_back(reflect_constant(arg));
-    }
-    return dealias(substitute(^^make_func_meta, template_args));
+    return dealias(substitute(^^make_func_t, ret_and_args));
 }
 
 // Creates a function type with the given argument as the first.
@@ -749,6 +770,7 @@ consteval void display_error(std::string_view message, [[maybe_unused]] std::met
 #ifndef RJK_OVERLOAD_RESOLUTION_HPP
 #define RJK_OVERLOAD_RESOLUTION_HPP
 
+#include <array>
 #include <concepts>
 #include <meta>
 #include <span>
@@ -1180,14 +1202,18 @@ consteval std::meta::info call_for(std::meta::info member, std::meta::info ref_t
 consteval std::size_t winning_overload(std::span<const std::meta::info> probes,
                                        std::meta::info ref_type,
                                        std::span<const std::meta::info> args) {
+    // Nothing to call, so there's no probe set to build.
+    if (probes.empty()) {
+        return no_overload;
+    }
     std::vector targs{substitute(^^overload_set, probes), ref_type};
     targs.append_range(args);
     return extract<std::size_t>(substitute(^^probe_call_winner, targs));
 }
 
-consteval std::meta::info choose_set(std::meta::info type, const member_info& info,
-                                     std::meta::info ref_type,
-                                     std::span<const std::meta::info> args) {
+consteval std::meta::info find_set(std::meta::info type, const member_info& info,
+                                   std::meta::info ref_type,
+                                   std::span<const std::meta::info> args) {
     const auto overloads = overloads_named(type, info);
 
     std::vector<std::meta::info> probes;
@@ -1200,6 +1226,24 @@ consteval std::meta::info choose_set(std::meta::info type, const member_info& in
         return ^^overload_set<>;
     }
     return call_for(overloads[index], ref_type, args);
+}
+
+template <std::meta::info Type, member_info Info, std::meta::info RefType, std::meta::info... Args>
+constexpr inline std::meta::info chosen_set =
+    find_set(Type, Info, RefType, std::array<std::meta::info, sizeof...(Args)>{Args...});
+
+// The set of type's members named by info that a call with ref_type and args
+// uses. Both checking a trait member and making its slot need it, so it's
+// found once.
+consteval std::meta::info choose_set(std::meta::info type, const member_info& info,
+                                     std::meta::info ref_type,
+                                     std::span<const std::meta::info> args) {
+    std::vector targs{std::meta::reflect_constant(type), std::meta::reflect_constant(info),
+                      std::meta::reflect_constant(ref_type)};
+    for (const auto arg : args) {
+        targs.push_back(std::meta::reflect_constant(arg));
+    }
+    return extract<std::meta::info>(substitute(^^chosen_set, targs));
 }
 
 // An impl function's parameters are the object followed by the trait's
@@ -1484,9 +1528,15 @@ consteval void option_conflict(std::string_view option, std::meta::info prev_sou
 
 // The lookup rule trait or its bases declare, or lookup_rule::none. A trait
 // whose classes disagree isn't a valid trait, so they're taken to agree.
-consteval lookup_rule function_lookup_rule_for(std::meta::info trait) {
-    const auto rules = settings_of(trait, ^^lookup_rule);
+template <typename Trait>
+constexpr inline lookup_rule lookup_rule_of = [] consteval {
+    const auto rules = settings_of(^^Trait, ^^lookup_rule);
     return rules.empty() ? lookup_rule::none : extract<lookup_rule>(rules.front());
+}();
+
+// lookup_rule_of, looked up once per trait rather than once per member.
+consteval lookup_rule function_lookup_rule_for(std::meta::info trait) {
+    return extract<lookup_rule>(substitute(^^lookup_rule_of, {dealias(remove_const(trait))}));
 }
 
 // Whether a call's return type satisfies the trait member `sig`: accepted, or
@@ -1511,6 +1561,10 @@ consteval auto return_check_for(std::meta::info type, std::meta::info sig, looku
 // compiles, passes check_ret, and is noexcept if require_noexcept.
 consteval bool set_satisfies_with(std::meta::info set, std::meta::info self, std::meta::info sig,
                                   bool require_noexcept, auto check_ret) {
+    // An empty set has no call operator, so nothing can call it.
+    if (set == ^^overload_set<>) {
+        return false;
+    }
     std::vector args{std::meta::reflect_constant(set),
                      std::meta::reflect_constant(require_noexcept), self,
                      std::meta::reflect_constant(check_ret)};
@@ -1868,6 +1922,11 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
 template <typename Trait>
 constexpr inline auto members_for = static_array<Trait>(all_trait_members(^^Trait));
 
+// members_for the trait, computed once per trait.
+consteval std::span<const std::meta::info> trait_members(std::meta::info trait) {
+    return extract<const std::span<const std::meta::info>&>(substitute(^^members_for, {trait}));
+}
+
 consteval bool matches_operator(std::meta::info type, std::meta::info op_member) {
     const auto member_op = operator_of(op_member);
 
@@ -1950,9 +2009,13 @@ consteval bool satisfies_trait(std::meta::info type, std::meta::info trait,
 }
 
 consteval bool satisfies_trait(std::meta::info type, std::meta::info trait) {
-    const auto mems = all_trait_members(trait);
-    return satisfies_trait(type, trait, mems);
+    return satisfies_trait(type, trait, trait_members(trait));
 }
+
+// Whether Type satisfies Trait, checked once for every spelling of Type (T&,
+// const T&, ...) that decays to it.
+template <std::meta::info Type, typename Trait>
+constexpr inline bool satisfies_trait_v = satisfies_trait(Type, ^^Trait, members_for<Trait>);
 
 consteval std::string operator_to_string(std::meta::info member) {
     const auto kind_identifier = [=] -> std::string_view {
@@ -1974,11 +2037,13 @@ consteval std::string operator_to_string(std::meta::info member) {
     return std::string{"_rjk_"} + kind_identifier + enum_to_string(operator_of(member));
 }
 
-consteval std::string pretty_name_of(std::meta::info member) {
+// A static string, so comparing and copying names doesn't build std::strings,
+// which is slow to constant-evaluate.
+consteval std::string_view pretty_name_of(std::meta::info member) {
     if (is_operator_function(member)) {
-        return operator_to_string(member);
+        return std::define_static_string(operator_to_string(member));
     } else {
-        return std::string{identifier_of(member)};
+        return identifier_of(member);
     }
 }
 
@@ -2053,7 +2118,7 @@ consteval std::string member_mismatch(std::meta::info type, std::meta::info trai
 consteval std::string why_not_message(std::meta::info type,
                                       const std::vector<std::meta::info>& traits) {
     for (const auto trait : traits) {
-        for (const auto member : all_trait_members(trait)) {
+        for (const auto member : trait_members(trait)) {
             if (const auto reason = member_mismatch(type, trait, member); !reason.empty()) {
                 return "'" + std::string{display_string_of(type)} + "' doesn't satisfy '" +
                        display_string_of(trait) + "': " + reason;
@@ -2074,9 +2139,8 @@ concept trait = !detail::trait_issue_for<Trait>.has_value();
 // An invalid trait is a compile error naming the problem, or, without
 // exceptions, makes this false.
 template <typename T, typename... Traits>
-concept satisfies = (detail::report_trait_issue<Traits>() && ...) && [] consteval {
-    return (detail::satisfies_trait(decay(^^T), ^^Traits) && ...);
-}();
+concept satisfies = (detail::report_trait_issue<Traits>() && ...) &&
+                    (detail::satisfies_trait_v<decay(^^T), Traits> && ...);
 
 // Why T doesn't satisfy Traits, for a static_assert message. Empty if it does.
 template <typename T, typename... Traits>
@@ -2415,7 +2479,8 @@ consteval bool has_copy_constructor(std::span<const std::meta::info> members) {
 
 consteval std::string index_to_slot_name(std::integral auto trait_index,
                                          std::integral auto member_index) {
-    return "slot_" + index_to_string(trait_index) + "_" + index_to_string(member_index);
+    return indexed_name(
+        "slot_", {static_cast<std::size_t>(trait_index), static_cast<std::size_t>(member_index)});
 }
 // slot_0_1
 
@@ -2529,17 +2594,17 @@ struct vtable_generator {
                                                         std::string_view name,
                                                         std::meta::info erased = ^^void) {
         const auto erased_ptr_type = add_pointer(is_const(member) ? add_const(erased) : erased);
-        const auto sig = remove_fn_qualifiers(type_of(member));
-        const auto ptr_type = add_pointer(prepend_arg(erased_ptr_type, sig));
+        // prepend_arg drops the member's qualifiers and noexcept.
+        const auto ptr_type = add_pointer(prepend_arg(erased_ptr_type, type_of(member)));
         return data_member_spec(ptr_type, {.name = name});
     }
 
     consteval static std::string trait_name(std::size_t index) {
-        return "trait_" + index_to_string(index);
+        return indexed_name("trait_", {index});
     }
 
     consteval static std::string to_trait_name(std::size_t index) {
-        return "to_trait_" + index_to_string(index);
+        return indexed_name("to_trait_", {index});
     }
 
     // A const member of a single mutable trait has its slot in const_part.
@@ -2654,33 +2719,43 @@ struct vtable_generator {
         define_aggregate(^^owning_table, members);
     }
 
+    // The tables' fields, found once per generator rather than once per
+    // table, since looking a field up by name is slow to constant-evaluate.
+    template <std::size_t TraitIndex, std::size_t MemberIndex>
+    constexpr static auto owning_slot_field =
+        field_named(^^owning_table, index_to_slot_name(TraitIndex, MemberIndex)).value();
+
+    template <std::size_t MemberIndex>
+    constexpr static auto view_slot_field =
+        field_named(^^view_table, index_to_slot_name(0uz, MemberIndex)).value();
+
+    template <std::size_t TraitIndex>
+    constexpr static auto trait_field = field_named(^^view_table, trait_name(TraitIndex)).value();
+
+    template <std::size_t TraitIndex>
+    constexpr static auto to_trait_field =
+        field_named(^^owning_table, to_trait_name(TraitIndex)).value();
+
     // The owning table's function pointer for Slot.
     template <slot_id Slot>
     constexpr static auto owning_slot(const owning_table& table) noexcept {
-        constexpr static auto field =
-            field_named(^^owning_table, index_to_slot_name(Slot.trait_index, Slot.member_index))
-                .value();
-        return table.[:field:];
+        return table.[:owning_slot_field<Slot.trait_index, Slot.member_index>:];
     }
 
     // The function pointer in Slot, wherever it is nested.
     template <slot_id Slot>
     constexpr static auto slot(const view_table& table) noexcept {
         if constexpr (!is_single) {
-            constexpr static auto sub =
-                field_named(^^view_table, trait_name(Slot.trait_index)).value();
             return vtable_generator<Traits... [Slot.trait_index]>::template slot<slot_id {
                 0uz, Slot.member_index
-            }>(table.[:sub:]);
+            }>(table.[:trait_field<Slot.trait_index>:]);
         } else {
             constexpr static auto member = members_for<Traits...[0]>[Slot.member_index];
             if constexpr (in_const_part(member)) {
                 return const_generator::template slot<slot_id{0uz, const_part_index(member)}>(
                     table.const_part);
             } else {
-                constexpr static auto field =
-                    field_named(^^view_table, index_to_slot_name(0uz, Slot.member_index)).value();
-                return table.[:field:];
+                return table.[:view_slot_field<Slot.member_index>:];
             }
         }
     }
@@ -2702,8 +2777,7 @@ struct vtable_generator {
                 }
                 return i;
             }();
-            constexpr static auto sub = field_named(^^view_table, trait_name(index)).value();
-            return vtable_generator<Traits...[index]>::identity_table(table.[:sub:]);
+            return vtable_generator<Traits...[index]>::identity_table(table.[:trait_field<index>:]);
         }
     }
 
@@ -2734,16 +2808,14 @@ struct vtable_generator {
     constexpr static const auto* to_trait(const view_table* table) noexcept
         requires(!is_single)
     {
-        constexpr static auto sub = field_named(^^view_table, trait_name(Index)).value();
-        return &table->[:sub:];
+        return &table->[:trait_field<Index>:];
     }
 
     template <std::size_t Index>
     constexpr static const auto* to_trait(const owning_table* table) noexcept
         requires(!is_single)
     {
-        constexpr static auto field = field_named(^^owning_table, to_trait_name(Index)).value();
-        return table->[:field:];
+        return table->[:to_trait_field<Index>:];
     }
 
     // Narrows table to the one trait Trait names, adding const if Trait does.
@@ -2807,9 +2879,8 @@ struct vtable_generator {
         }
         if constexpr (!is_single) {
             template for (constexpr auto trait_index : indices<traits.size()>) {
-                constexpr static auto sub =
-                    field_named(^^view_table, trait_name(trait_index)).value();
-                table.[:sub:] = vtable_generator<Traits...[trait_index]>::null_vtable;
+                table.[:trait_field<trait_index>:] =
+                            vtable_generator<Traits...[trait_index]>::null_vtable;
             }
             if constexpr (is_mutable) {
                 table.to_const = &const_generator::null_vtable;
@@ -2828,9 +2899,8 @@ struct vtable_generator {
         }
         if constexpr (!is_single) {
             template for (constexpr auto trait_index : indices<traits.size()>) {
-                constexpr static auto field =
-                    field_named(^^owning_table, to_trait_name(trait_index)).value();
-                table.[:field:] = &vtable_generator<Traits...[trait_index]>::null_owning_vtable;
+                table.[:to_trait_field<trait_index>:] =
+                            &vtable_generator<Traits...[trait_index]>::null_owning_vtable;
             }
         }
 
@@ -2929,8 +2999,7 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
             constexpr static auto member = members_for<Traits...[0]>[index];
             if constexpr (is_user_provided(member) && !in_const_part(member) &&
                           !is_copy_constructor(member)) {
-                constexpr static auto field =
-                    field_named(^^view_table, index_to_slot_name(0uz, index)).value();
+                constexpr static auto field = view_slot_field<index>;
                 if constexpr (is_operator_function(member)) {
                     constexpr static auto op_maker = op_maker_for<T, address_access>(member);
                     table.[:field:] = [:op_maker:] ::make();
@@ -2943,8 +3012,8 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
         }
     } else {
         template for (constexpr auto trait_index : indices<traits.size()>) {
-            constexpr static auto sub = field_named(^^view_table, trait_name(trait_index)).value();
-            table.[:sub:] = vtable_generator<Traits...[trait_index]>::template view_vtable<T>;
+            table.[:trait_field<trait_index>:] =
+                        vtable_generator<Traits...[trait_index]>::template view_vtable<T>;
         }
         if constexpr (is_mutable) {
             table.to_const = &const_generator::template view_vtable<T>;
@@ -2966,9 +3035,8 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
     }
     if constexpr (!is_single) {
         template for (constexpr auto trait_index : indices<traits.size()>) {
-            constexpr static auto field =
-                field_named(^^owning_table, to_trait_name(trait_index)).value();
-            table.[:field:] = &vtable_generator<Traits...[trait_index]>::template owning_vtable<T>;
+            table.[:to_trait_field<trait_index>:] =
+                        &vtable_generator<Traits...[trait_index]>::template owning_vtable<T>;
         }
     }
 
@@ -2977,8 +3045,7 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
         template for (constexpr auto index : indices<members_for<Traits...[trait_index]>.size()>) {
             constexpr static auto member = members_for<Traits...[trait_index]>[index];
             if constexpr (is_user_provided(member) && !is_copy_constructor(member)) {
-                constexpr static auto field =
-                    field_named(^^owning_table, index_to_slot_name(trait_index, index)).value();
+                constexpr static auto field = owning_slot_field<trait_index, index>;
                 if constexpr (is_operator_function(member)) {
                     constexpr static auto op_maker = op_maker_for<T, access>(member);
                     table.[:field:] = [:op_maker:] ::make();
@@ -3327,8 +3394,7 @@ protected:
     struct vtable_function_wrapper;
 
     consteval static auto vtable_function_wrapper_for(std::meta::info member) {
-        const auto name = pretty_name_of(member);
-        const fixed_string str{std::string_view{name}};
+        const fixed_string str{pretty_name_of(member)};
         return substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(str)});
     }
 
@@ -3397,8 +3463,8 @@ protected:
     }
 
     // TODO: Rewrite using map / unordered_map once constexpr support is available
-    consteval static std::vector<std::string> group_by_name() {
-        std::vector<std::string> names{};
+    consteval static std::vector<std::string_view> group_by_name() {
+        std::vector<std::string_view> names{};
         template for (constexpr auto trait : vtable_gen_t::traits) {
             // clang-format off
             for (const auto member : members_for<typename [:trait:]>) {
@@ -3409,7 +3475,7 @@ protected:
 
                 const auto name = pretty_name_of(member);
                 bool seen{false};
-                for (const auto& n : names) {
+                for (const auto n : names) {
                     seen = seen || n == name;
                 }
                 if (!seen) {
@@ -3464,7 +3530,7 @@ protected:
     // This generates a unique vtable_function_wrapper for each overload set
     // in the tags.
     consteval {
-        for (const auto& name : group_by_name()) {
+        for (const auto name : group_by_name()) {
             const fixed_string fixed_str{name};
             const auto wrapper_type =
                 substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(fixed_str)});
@@ -3485,7 +3551,7 @@ protected:
     consteval static auto create_vtable_wrapper_impl() {
         const auto names = group_by_name();
         std::vector<std::meta::info> bases{};
-        for (const auto& name : names) {
+        for (const auto name : names) {
             const fixed_string fixed_str{name};
             bases.push_back(
                 substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(fixed_str)}));
@@ -4343,6 +4409,96 @@ constexpr void heap_destroy(Alloc& alloc, T* obj) {
     traits::deallocate(alloc, obj, 1);
 }
 
+// How a T is kept in a Storage: built in its buffer if FitsBuffer, otherwise
+// on the heap. These only depend on T, Storage and Allocator, so the tables of
+// a duck, its traits and their const versions share one copy of each.
+template <typename T, typename Storage, typename Allocator, bool FitsBuffer>
+struct storage_functions {
+    using traits = std::allocator_traits<Allocator>;
+    using rebound_t = traits::template rebind_alloc<T>;
+    using rebound_traits = traits::template rebind_traits<T>;
+
+    // Whether building a T from Args can't throw at runtime: it goes in the
+    // buffer, and the allocator constructs it without throwing.
+    template <typename... Args>
+    constexpr static bool nothrow_in_buffer =
+        FitsBuffer && is_nothrow_allocator_constructible<rebound_t, T, Args...>;
+
+    // Whether building a T from Args can't throw. During constant evaluation
+    // every object is allocated, so allocating mustn't throw either.
+    template <typename... Args>
+    constexpr static bool nothrow_create =
+        nothrow_in_buffer<Args...> && noexcept(std::declval<rebound_t&>().allocate(1uz));
+
+    // Destroying a buffered T does nothing when it's trivially destructible
+    // and the allocator doesn't destroy objects itself.
+    constexpr static bool destroy_is_noop =
+        std::is_trivially_destructible_v<T> &&
+        !requires(rebound_t& alloc, T* obj) { alloc.destroy(obj); };
+
+    // Builds a T in dest through the allocator, which also allocates it
+    // unless it's buffered.
+    template <typename... Args>
+    constexpr static void create(const Allocator& alloc, Storage& dest, Args&&... args) {
+        rebound_t rebound{alloc};
+        if !consteval {
+            if constexpr (FitsBuffer) {
+                rebound_traits::construct(rebound, reinterpret_cast<T*>(dest.start_buffer()),
+                                          std::forward<Args>(args)...);
+                return;
+            }
+        }
+
+        dest.ptr = heap_construct<T>(rebound, std::forward<Args>(args)...);
+    }
+
+    constexpr static void destroy(Storage& storage, const Allocator& alloc) noexcept {
+        if !consteval {
+            if constexpr (FitsBuffer) {
+                if constexpr (!destroy_is_noop) {
+                    rebound_t rebound{alloc};
+                    rebound_traits::destroy(
+                        rebound, std::launder(reinterpret_cast<T*>(storage.buffer.data())));
+                }
+                storage.ptr = nullptr;
+                return;
+            }
+        }
+
+        rebound_t rebound{alloc};
+        heap_destroy(rebound, static_cast<T*>(storage.ptr));
+        storage.ptr = nullptr;
+    }
+
+    constexpr static void relocate(Storage& src, Storage& dest, const Allocator& alloc) noexcept {
+        if !consteval {
+            if constexpr (FitsBuffer) {
+                rebound_t rebound{alloc};
+                T* obj = std::launder(reinterpret_cast<T*>(src.buffer.data()));
+                rebound_traits::construct(rebound, reinterpret_cast<T*>(dest.start_buffer()),
+                                          std::move(*obj));
+                if constexpr (!destroy_is_noop) {
+                    rebound_traits::destroy(rebound, obj);
+                }
+                src.ptr = nullptr;
+                return;
+            }
+        }
+
+        dest.ptr = src.ptr;
+        src.ptr = nullptr;
+    }
+
+    constexpr static void move(void* src, Storage& dest,
+                               const Allocator& alloc) noexcept(nothrow_create<T>) {
+        create(alloc, dest, std::move(*std::launder(static_cast<T*>(src))));
+    }
+
+    constexpr static void copy(const void* src, Storage& dest, const Allocator& alloc) {
+        create(alloc, dest, *std::launder(static_cast<const T*>(src)));
+    }
+};
+
 template <typename DuckVtableGenerator>
 class erased_object {
 private:
@@ -4372,21 +4528,14 @@ public:
     template <typename T>
     constexpr static bool fits_sbo = DuckVtableGenerator::template fits_buffer<T>;
 
-    // Whether building a T from Args can't throw at runtime: it goes in the
-    // buffer, and the allocator constructs it without throwing.
-    template <typename T, typename... Args>
-    constexpr static bool nothrow_in_buffer =
-        fits_sbo<T> &&
-        is_nothrow_allocator_constructible<typename traits::template rebind_alloc<T>, T, Args...>;
-
     template <typename T>
-    constexpr static bool nothrow_allocate =
-        noexcept(std::declval<typename traits::template rebind_alloc<T>&>().allocate(1uz));
+    using functions_for = storage_functions<T, storage_type, allocator_type, fits_sbo<T>>;
 
-    // Whether building a T from Args can't throw. During constant evaluation
-    // every object is allocated, so allocating mustn't throw either.
     template <typename T, typename... Args>
-    constexpr static bool nothrow_create = nothrow_in_buffer<T, Args...> && nothrow_allocate<T>;
+    constexpr static bool nothrow_in_buffer = functions_for<T>::template nothrow_in_buffer<Args...>;
+
+    template <typename T, typename... Args>
+    constexpr static bool nothrow_create = functions_for<T>::template nothrow_create<Args...>;
 
     // Whether this erased_object can take over another's object as-is: only
     // if both would store it in the same place, with the same allocator type.
@@ -4595,17 +4744,7 @@ private:
     // unless it's buffered.
     template <typename T, typename... Args>
     constexpr static void create(const allocator_type& alloc, storage_type& dest, Args&&... args) {
-        typename traits::template rebind_alloc<T> rebound{alloc};
-        if !consteval {
-            if constexpr (fits_sbo<T>) {
-                traits::template rebind_traits<T>::construct(
-                    rebound, reinterpret_cast<T*>(dest.start_buffer()),
-                    std::forward<Args>(args)...);
-                return;
-            }
-        }
-
-        dest.ptr = heap_construct<T>(rebound, std::forward<Args>(args)...);
+        functions_for<T>::create(alloc, dest, std::forward<Args>(args)...);
     }
 
     // Takes other's object, which m_caller describes, leaving other empty.
@@ -4649,67 +4788,16 @@ private:
 template <typename... Traits>
 template <typename T>
 consteval void vtable_generator<Traits...>::set_storage_functions(owning_table& static_vtable) {
+    using functions = erased_object<vtable_generator>::template functions_for<T>;
 
-    using object_t = erased_object<vtable_generator>;
-    using allocator = object_t::allocator_type;
-    using rebound_t = object_t::traits::template rebind_alloc<T>;
-    using rebound_traits = object_t::traits::template rebind_traits<T>;
-
-    constexpr static bool fits_sbo = object_t::template fits_sbo<T>;
-    // Destroying a buffered T does nothing when it's trivially destructible
-    // and the allocator doesn't destroy objects itself.
-    constexpr static bool destroy_is_noop =
-        std::is_trivially_destructible_v<T> &&
-        !requires(rebound_t& alloc, T* obj) { alloc.destroy(obj); };
-    static_vtable.kind = fits_sbo ? storage_kind::buffered : storage_kind::heap;
-
-    static_vtable.destroy = [](storage_type& storage, const allocator& alloc) noexcept {
-        if !consteval {
-            if constexpr (fits_sbo) {
-                if constexpr (!destroy_is_noop) {
-                    rebound_t rebound{alloc};
-                    rebound_traits::destroy(
-                        rebound, std::launder(reinterpret_cast<T*>(storage.buffer.data())));
-                }
-                storage.ptr = nullptr;
-                return;
-            }
-        }
-
-        rebound_t rebound{alloc};
-        heap_destroy(rebound, static_cast<T*>(storage.ptr));
-        storage.ptr = nullptr;
-    };
-
-    static_vtable.relocate = [](storage_type& src, storage_type& dest,
-                                const allocator& alloc) noexcept {
-        if !consteval {
-            if constexpr (fits_sbo) {
-                rebound_t rebound{alloc};
-                T* obj = std::launder(reinterpret_cast<T*>(src.buffer.data()));
-                rebound_traits::construct(rebound, reinterpret_cast<T*>(dest.start_buffer()),
-                                          std::move(*obj));
-                if constexpr (!destroy_is_noop) {
-                    rebound_traits::destroy(rebound, obj);
-                }
-                src.ptr = nullptr;
-                return;
-            }
-        }
-
-        dest.ptr = src.ptr;
-        src.ptr = nullptr;
-    };
-
-    static_vtable.move = [](void* src, storage_type& dest, const allocator& alloc) noexcept(
-                             object_t::template nothrow_create<T, T>) {
-        object_t::template create<T>(alloc, dest, std::move(*std::launder(static_cast<T*>(src))));
-    };
-
+    static_vtable.kind = erased_object<vtable_generator>::template fits_sbo<T>
+                             ? storage_kind::buffered
+                             : storage_kind::heap;
+    static_vtable.destroy = &functions::destroy;
+    static_vtable.relocate = &functions::relocate;
+    static_vtable.move = &functions::move;
     if constexpr (can_copy) {
-        static_vtable.copy = [](const void* src, storage_type& dest, const allocator& alloc) {
-            object_t::template create<T>(alloc, dest, *std::launder(static_cast<const T*>(src)));
-        };
+        static_vtable.copy = &functions::copy;
     }
 }
 

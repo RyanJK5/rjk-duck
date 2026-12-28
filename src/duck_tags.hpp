@@ -203,9 +203,15 @@ consteval void option_conflict(std::string_view option, std::meta::info prev_sou
 
 // The lookup rule trait or its bases declare, or lookup_rule::none. A trait
 // whose classes disagree isn't a valid trait, so they're taken to agree.
-consteval lookup_rule function_lookup_rule_for(std::meta::info trait) {
-    const auto rules = settings_of(trait, ^^lookup_rule);
+template <typename Trait>
+constexpr inline lookup_rule lookup_rule_of = [] consteval {
+    const auto rules = settings_of(^^Trait, ^^lookup_rule);
     return rules.empty() ? lookup_rule::none : extract<lookup_rule>(rules.front());
+}();
+
+// lookup_rule_of, looked up once per trait rather than once per member.
+consteval lookup_rule function_lookup_rule_for(std::meta::info trait) {
+    return extract<lookup_rule>(substitute(^^lookup_rule_of, {dealias(remove_const(trait))}));
 }
 
 // Whether a call's return type satisfies the trait member `sig`: accepted, or
@@ -230,6 +236,10 @@ consteval auto return_check_for(std::meta::info type, std::meta::info sig, looku
 // compiles, passes check_ret, and is noexcept if require_noexcept.
 consteval bool set_satisfies_with(std::meta::info set, std::meta::info self, std::meta::info sig,
                                   bool require_noexcept, auto check_ret) {
+    // An empty set has no call operator, so nothing can call it.
+    if (set == ^^overload_set<>) {
+        return false;
+    }
     std::vector args{std::meta::reflect_constant(set),
                      std::meta::reflect_constant(require_noexcept), self,
                      std::meta::reflect_constant(check_ret)};
@@ -587,6 +597,11 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
 template <typename Trait>
 constexpr inline auto members_for = static_array<Trait>(all_trait_members(^^Trait));
 
+// members_for the trait, computed once per trait.
+consteval std::span<const std::meta::info> trait_members(std::meta::info trait) {
+    return extract<const std::span<const std::meta::info>&>(substitute(^^members_for, {trait}));
+}
+
 consteval bool matches_operator(std::meta::info type, std::meta::info op_member) {
     const auto member_op = operator_of(op_member);
 
@@ -669,9 +684,13 @@ consteval bool satisfies_trait(std::meta::info type, std::meta::info trait,
 }
 
 consteval bool satisfies_trait(std::meta::info type, std::meta::info trait) {
-    const auto mems = all_trait_members(trait);
-    return satisfies_trait(type, trait, mems);
+    return satisfies_trait(type, trait, trait_members(trait));
 }
+
+// Whether Type satisfies Trait, checked once for every spelling of Type (T&,
+// const T&, ...) that decays to it.
+template <std::meta::info Type, typename Trait>
+constexpr inline bool satisfies_trait_v = satisfies_trait(Type, ^^Trait, members_for<Trait>);
 
 consteval std::string operator_to_string(std::meta::info member) {
     const auto kind_identifier = [=] -> std::string_view {
@@ -693,11 +712,13 @@ consteval std::string operator_to_string(std::meta::info member) {
     return std::string{"_rjk_"} + kind_identifier + enum_to_string(operator_of(member));
 }
 
-consteval std::string pretty_name_of(std::meta::info member) {
+// A static string, so comparing and copying names doesn't build std::strings,
+// which is slow to constant-evaluate.
+consteval std::string_view pretty_name_of(std::meta::info member) {
     if (is_operator_function(member)) {
-        return operator_to_string(member);
+        return std::define_static_string(operator_to_string(member));
     } else {
-        return std::string{identifier_of(member)};
+        return identifier_of(member);
     }
 }
 
@@ -772,7 +793,7 @@ consteval std::string member_mismatch(std::meta::info type, std::meta::info trai
 consteval std::string why_not_message(std::meta::info type,
                                       const std::vector<std::meta::info>& traits) {
     for (const auto trait : traits) {
-        for (const auto member : all_trait_members(trait)) {
+        for (const auto member : trait_members(trait)) {
             if (const auto reason = member_mismatch(type, trait, member); !reason.empty()) {
                 return "'" + std::string{display_string_of(type)} + "' doesn't satisfy '" +
                        display_string_of(trait) + "': " + reason;
@@ -793,9 +814,8 @@ concept trait = !detail::trait_issue_for<Trait>.has_value();
 // An invalid trait is a compile error naming the problem, or, without
 // exceptions, makes this false.
 template <typename T, typename... Traits>
-concept satisfies = (detail::report_trait_issue<Traits>() && ...) && [] consteval {
-    return (detail::satisfies_trait(decay(^^T), ^^Traits) && ...);
-}();
+concept satisfies = (detail::report_trait_issue<Traits>() && ...) &&
+                    (detail::satisfies_trait_v<decay(^^T), Traits> && ...);
 
 // Why T doesn't satisfy Traits, for a static_assert message. Empty if it does.
 template <typename T, typename... Traits>

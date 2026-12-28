@@ -3,6 +3,7 @@
 
 #include <array>
 #include <concepts>
+#include <initializer_list>
 #include <meta>
 #include <vector>
 
@@ -139,6 +140,35 @@ consteval std::string index_to_string(IndexT index) {
         index /= ten;
     }
     return digits;
+}
+
+// prefix followed by the indices, separated by '_', e.g. "slot_0_1". Built in
+// a char array: each std::string operation is slow to constant-evaluate, and
+// these names are made for every table field.
+consteval std::string indexed_name(std::string_view prefix,
+                                   std::initializer_list<std::size_t> indices) {
+    char buffer[64]{};
+    std::size_t length{};
+    for (const auto c : prefix) {
+        buffer[length++] = c;
+    }
+    bool first{true};
+    for (auto index : indices) {
+        if (!first) {
+            buffer[length++] = '_';
+        }
+        first = false;
+        char digits[20]{};
+        std::size_t count{};
+        do {
+            digits[count++] = static_cast<char>('0' + index % 10uz);
+            index /= 10uz;
+        } while (index > 0uz);
+        while (count > 0uz) {
+            buffer[length++] = digits[--count];
+        }
+    }
+    return std::string(buffer, length);
 }
 
 consteval std::size_t string_to_index(std::string_view str) {
