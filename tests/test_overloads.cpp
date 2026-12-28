@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace overloads_test {
 
 // ============================================================================
 // Basic overloading (regression)
@@ -703,5 +703,5 @@ struct ExactAdder {
 static_assert(rjk::satisfies<ExactAdder, StrictAddPolicy>);
 static_assert(!rjk::satisfies<GenericAdder, StrictAddPolicy>);
 
-} // namespace
+} // namespace overloads_test
 } // namespace rjk_test

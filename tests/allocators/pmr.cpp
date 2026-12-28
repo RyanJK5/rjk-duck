@@ -13,7 +13,7 @@
 #include <utility>
 
 namespace rjk_test {
-namespace {
+namespace alloc_pmr_test {
 
 class CountingResource : public std::pmr::memory_resource {
 public:
@@ -160,5 +160,5 @@ TEST(PmrAllocator, PlainCopyConstructionUsesDefaultResourceNotSourceResource) {
     EXPECT_EQ(resourceDefault.allocs, 1); // copy's storage came from the default resource
 }
 
-} // namespace
+} // namespace alloc_pmr_test
 } // namespace rjk_test

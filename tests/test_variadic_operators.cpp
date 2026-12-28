@@ -5,7 +5,7 @@
 #include <string>
 
 namespace rjk_test {
-namespace {
+namespace variadic_operators_test {
 
 TEST(CallOperator, MultipleArgs) {
     struct Callable {
@@ -116,5 +116,5 @@ TEST(SubscriptOperator, ConstAndNonConst) {
     EXPECT_EQ(rjk::get<DualAccess>(x).data[1], 99);
 }
 
-} // namespace
+} // namespace variadic_operators_test
 } // namespace rjk_test

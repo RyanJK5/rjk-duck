@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace alloc_select_on_copy_test {
 
 template <typename T>
 struct SocccTestAlloc {
@@ -91,5 +91,5 @@ TEST(DuckAllocatorSoccc, AllocatorExtendedCopyBypassesSoccc) {
     EXPECT_EQ(counterSrc.allocs, 1);
 }
 
-} // namespace
+} // namespace alloc_select_on_copy_test
 } // namespace rjk_test

@@ -4,7 +4,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace return_deduction_test {
 TEST(ReturnDeduction, BasicIntIterator) {
     struct IntIterator : rjk::rtti {
         int& operator*();
@@ -211,5 +211,5 @@ TEST(ReturnDeduction, Noexcept) {
     static_assert(!rjk::satisfies<NoexceptA, StdAllocNoexceptTrait>);
 }
 
-} // namespace
+} // namespace return_deduction_test
 } // namespace rjk_test

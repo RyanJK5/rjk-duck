@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace multiple_traits_test {
 
 // ============================================================================
 // Shared traits
@@ -355,5 +355,5 @@ TEST(MultipleTraits, ConstPolicy) {
     EXPECT_EQ(view.foo(), 10);
 }
 
-} // namespace
+} // namespace multiple_traits_test
 } // namespace rjk_test

@@ -4,7 +4,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace alloc_conversion_test {
 
 template <typename Perf>
 using ReorderedDuck = rjk::duck<Perf, Stringify, rjk::copyable>;
@@ -148,5 +148,5 @@ TEST(DuckAllocatorConversion, NarrowingSbo) {
     EXPECT_EQ(counter.deallocs, 0);
 }
 
-} // namespace
+} // namespace alloc_conversion_test
 } // namespace rjk_test

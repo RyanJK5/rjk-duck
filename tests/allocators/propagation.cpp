@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace alloc_propagation_test {
 
 TEST(AllocatorPropagation, CopyAssignmentPocca) {
     AllocCounter counterA{};
@@ -277,5 +277,5 @@ TEST(AllocatorPropagation, AlwaysEqual) {
     EXPECT_EQ(counterB.deallocs, 1); // b's original BigWidget(112) freed
 }
 
-} // namespace
+} // namespace alloc_propagation_test
 } // namespace rjk_test
