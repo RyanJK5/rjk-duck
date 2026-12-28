@@ -2028,8 +2028,8 @@ constexpr std::string_view why_not = [] consteval -> std::string_view {
 
 
 /*** Start of inlined file: canonical_traits.hpp ***/
-#ifndef CANONICAL_TRAITS_HPP
-#define CANONICAL_TRAITS_HPP
+#ifndef RJK_CANONICAL_TRAITS_HPP
+#define RJK_CANONICAL_TRAITS_HPP
 
 
 /*** Start of inlined file: vtable_generator.hpp ***/
@@ -3258,6 +3258,7 @@ public:
 } // namespace rjk::detail
 
 #endif
+
 /*** End of inlined file: wrapper_generator.hpp ***/
 
 namespace rjk::detail {
@@ -3288,6 +3289,7 @@ using canonical_traits = [:make_canonical_traits(^^Duck):];
 } // namespace rjk::detail
 
 #endif
+
 /*** End of inlined file: canonical_traits.hpp ***/
 
 #include <cassert>

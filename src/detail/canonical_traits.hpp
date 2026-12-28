@@ -1,5 +1,5 @@
-#ifndef CANONICAL_TRAITS_HPP
-#define CANONICAL_TRAITS_HPP
+#ifndef RJK_CANONICAL_TRAITS_HPP
+#define RJK_CANONICAL_TRAITS_HPP
 
 #include "detail/meta_util.hpp"
 #include "detail/vtable_generator.hpp"
