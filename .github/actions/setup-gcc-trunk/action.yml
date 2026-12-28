@@ -2,7 +2,8 @@ name: Set up GCC trunk
 description: >
   Install GCC trunk (needed for -freflection) to /opt/gcc-latest, plus ninja.
   Prefers the release-checking build that gcc-trunk.yml caches, and falls back
-  to kayari.org's gcc-latest snapshot. Puts g++ on PATH and the runtime
+  to kayari.org's gcc-latest snapshot. The cached build can be up to a week
+  older than trunk. Puts g++ on PATH and the runtime
   libraries on LD_LIBRARY_PATH.
 
 runs:

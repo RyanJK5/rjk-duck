@@ -19,7 +19,7 @@ ctest --test-dir build/tests --output-on-failure
 
 - **Never compile with `-g`:** GCC trunk crashes on it. For Debug, pass `-DCMAKE_CXX_FLAGS_DEBUG=-O0`.
 - **Compiler bugs:** known GCC trunk bugs are tracked on #28.
-- **Builds are slow:** while iterating, compile only the test file you changed.
+- **Builds are slow:** while iterating, configure with `-DRJK_DUCK_UNITY_BUILD_TESTS=OFF` and compile only the test file you changed.
 
 ## Code and tests
 
