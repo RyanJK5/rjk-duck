@@ -23,13 +23,13 @@ consteval std::meta::info make_canonical_traits(std::meta::info derived) {
 
     std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
 
-    return substitute(^^canonical_traits_impl, std::views::concat(std::views::single(derived), traits));
+    return substitute(^^canonical_traits_impl,
+                      std::views::concat(std::views::single(derived), traits));
 }
 
 template <typename Duck>
 using canonical_traits = [:make_canonical_traits(^^Duck):];
 
-}
-
+} // namespace rjk::detail
 
 #endif

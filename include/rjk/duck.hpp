@@ -457,7 +457,7 @@ struct remove_fn_qualifiers_trait<Ret(Args...) const> {
 };
 
 template <typename Ret, typename... Args>
-struct remove_fn_qualifiers_trait<Ret(Args...) &> {
+struct remove_fn_qualifiers_trait<Ret(Args...)&> {
     using type = Ret(Args...);
 };
 
@@ -1258,7 +1258,7 @@ consteval static bool is_duck_type(std::meta::info type) {
     if (!has_template_arguments(type)) {
         return false;
     }
-    if (template_of(type) != ^^duck&& template_of(type) != ^^duck_view) {
+    if (template_of(type) != ^^duck && template_of(type) != ^^duck_view) {
         return false;
     }
     return true;
@@ -3057,26 +3057,56 @@ public:
     class vtable_function;
 
     template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-                typename... Args>
+              typename... Args>
     class vtable_function<Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)> {
     public:
         constexpr Ret operator()(Args... args) noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::none);
+            requires(Qualifiers == fn_qualifiers::none)
+        {
+            auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) & noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::lvalue_ref);
+            requires(Qualifiers == fn_qualifiers::lvalue_ref)
+        {
+            auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) && noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::rvalue_ref);
+            requires(Qualifiers == fn_qualifiers::rvalue_ref)
+        {
+            auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) const noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::is_const);
+            requires(Qualifiers == fn_qualifiers::is_const)
+        {
+            const auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) const& noexcept(Noexcept)
-            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::lvalue_ref));
+            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::lvalue_ref))
+        {
+            const auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) const&& noexcept(Noexcept)
-            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::rvalue_ref));
+            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::rvalue_ref))
+        {
+            const auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr ~vtable_function() = default;
 
@@ -3087,10 +3117,37 @@ public:
         constexpr vtable_function& operator=(const vtable_function&) noexcept = default;
         constexpr vtable_function& operator=(vtable_function&&) noexcept = default;
 
-        // These functions let us find the enclosing duck without having to
-        // store a pointer to it.
-        constexpr Derived& trace_to_duck() noexcept;
-        constexpr const Derived& trace_to_duck() const noexcept;
+        // trace_to_duck lets vtable_function access a duck instance
+        // without having to store a pointer to it. Each vtable_function
+        // is the only member of its respective vtable_function_wrapper
+        // class, which is standard layout. This makes the reinterpret_cast
+        // below well-defined. Then, since duck inherits from wrapper_generator,
+        // which inherits from each vtable_function_wrapper, the static_cast
+        // is also a well-defined downcast.
+
+        // We can't use reinterpret_cast at compile time, but can accomplish
+        // essentially the same thing by casting to void first in the consteval
+        // branch.
+        constexpr Derived& trace_to_duck() noexcept {
+            if consteval {
+                void* voided = this;
+                auto* wrapper = static_cast<Wrapper*>(voided);
+                return *static_cast<Derived*>(wrapper);
+            } else {
+                auto* wrapper = reinterpret_cast<Wrapper*>(this);
+                return *static_cast<Derived*>(wrapper);
+            }
+        }
+        constexpr const Derived& trace_to_duck() const noexcept {
+            if consteval {
+                const void* voided = this;
+                const auto* wrapper = static_cast<const Wrapper*>(voided);
+                return *static_cast<const Derived*>(wrapper);
+            } else {
+                const auto* wrapper = reinterpret_cast<const Wrapper*>(this);
+                return *static_cast<const Derived*>(wrapper);
+            }
+        }
 
         template <fixed_string Identifier>
         friend struct vtable_function_wrapper;
@@ -3109,8 +3166,8 @@ public:
             is_duck_view(^^Derived) ? fn_qualifiers::is_const : qualifiers_of(full_sig);
 
         return substitute(^^vtable_function,
-                            {std::meta::reflect_constant(slot), vtable_function_wrapper_for(member),
-                            std::meta::reflect_constant(qualifiers), sig});
+                          {std::meta::reflect_constant(slot), vtable_function_wrapper_for(member),
+                           std::meta::reflect_constant(qualifiers), sig});
     }
 
     // TODO: Rewrite using map / unordered_map once constexpr support is available
@@ -3207,11 +3264,12 @@ public:
 
         return substitute(^^wrapper_generator_impl, bases);
     }
+
 public:
     using type = [:create_wrapper_generator():];
 };
 
-}
+} // namespace rjk::detail
 
 #endif
 /*** End of inlined file: wrapper_generator.hpp ***/
@@ -3234,13 +3292,14 @@ consteval std::meta::info make_canonical_traits(std::meta::info derived) {
 
     std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
 
-    return substitute(^^canonical_traits_impl, std::views::concat(std::views::single(derived), traits));
+    return substitute(^^canonical_traits_impl,
+                      std::views::concat(std::views::single(derived), traits));
 }
 
 template <typename Duck>
 using canonical_traits = [:make_canonical_traits(^^Duck):];
 
-}
+} // namespace rjk::detail
 
 #endif
 /*** End of inlined file: canonical_traits.hpp ***/
@@ -3266,9 +3325,9 @@ namespace detail {
 template <typename Derived>
 class duck_behavior_base : public canonical_traits<Derived>::wrapper {
 private:
-    // most operators are generated as friends via generate_operators.py,
-    // since there is currently no way to easily reflect between std::meta::operators
-    // and the actual operator functions.
+// most operators are generated as friends via generate_operators.py,
+// since there is currently no way to easily reflect between std::meta::operators
+// and the actual operator functions.
 
 /*** Start of inlined file: operator_friends.inl ***/
 // This file was automatically generated by generate_operators.py.
@@ -4016,16 +4075,16 @@ constexpr const std::type_info& typeid_of(const Duck& d) noexcept {
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr auto* get_if(Duck* self) noexcept = delete ("get_if requires rjk::rtti");
+constexpr auto* get_if(Duck* self) noexcept = delete("get_if requires rjk::rtti");
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr decltype(auto) get(Duck&& self) = delete ("get requires rjk::rtti");
+constexpr decltype(auto) get(Duck&& self) = delete("get requires rjk::rtti");
 
 template <detail::duck_type Duck>
     requires(!detail::has_rtti(^^Duck))
 constexpr const std::type_info&
-typeid_of(const Duck& d) noexcept = delete ("typeid_of requires rjk::rtti");
+typeid_of(const Duck& d) noexcept = delete("typeid_of requires rjk::rtti");
 
 } // namespace rjk
 #endif
@@ -4919,128 +4978,6 @@ template <typename T, typename... Traits>
     requires(!detail::duck_type<T>)
 duck(T&&) -> duck<>;
 
-namespace detail {
-
-// trace_to_duck lets vtable_function access a duck instance
-// without having to store a pointer to it. Each vtable_function
-// is the only member of its respective vtable_function_wrapper
-// class, which is standard layout. This makes the reinterpret_cast
-// below well-defined. Then, since duck inherits from wrapper_generator,
-// which inherits from each vtable_function_wrapper, the static_cast
-// is also a well-defined downcast.
-
-// We can't use reinterpret_cast at compile time, but can accomplish
-// essentially the same thing by casting to void first in the consteval
-// branch.
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr Derived& wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::trace_to_duck() noexcept {
-    if consteval {
-        void* voided = this;
-        auto* wrapper = static_cast<Wrapper*>(voided);
-        return *static_cast<Derived*>(wrapper);
-    } else {
-        auto* wrapper = reinterpret_cast<Wrapper*>(this);
-        return *static_cast<Derived*>(wrapper);
-    }
-}
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr const Derived& wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::trace_to_duck() const noexcept {
-    if consteval {
-        const void* voided = this;
-        const auto* wrapper = static_cast<const Wrapper*>(voided);
-        return *static_cast<const Derived*>(wrapper);
-    } else {
-        const auto* wrapper = reinterpret_cast<const Wrapper*>(this);
-        return *static_cast<const Derived*>(wrapper);
-    }
-}
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers,
-    Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) noexcept(Noexcept)
-    requires(Qualifiers == fn_qualifiers::none)
-{
-    auto& duck = trace_to_duck();
-    return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
-                                                             std::forward<Args>(args)...);
-}
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers,
-    Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) & noexcept(Noexcept)
-    requires(Qualifiers == fn_qualifiers::lvalue_ref)
-{
-    auto& duck = trace_to_duck();
-    return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
-                                                             std::forward<Args>(args)...);
-}
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers,
-    Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) && noexcept(Noexcept)
-    requires(Qualifiers == fn_qualifiers::rvalue_ref)
-{
-    auto& duck = trace_to_duck();
-    return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
-                                                             std::forward<Args>(args)...);
-}
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) const
-    noexcept(Noexcept)
-    requires(Qualifiers == fn_qualifiers::is_const)
-{
-    const auto& duck = trace_to_duck();
-    return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
-                                                             std::forward<Args>(args)...);
-}
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args)
-    const& noexcept(Noexcept)
-    requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::lvalue_ref))
-{
-    const auto& duck = trace_to_duck();
-    return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
-                                                             std::forward<Args>(args)...);
-}
-
-template <typename Derived, typename... Traits>
-template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-          typename... Args>
-constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
-    Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args)
-    const&& noexcept(Noexcept)
-    requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::rvalue_ref))
-{
-    const auto& duck = trace_to_duck();
-    return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
-                                                             std::forward<Args>(args)...);
-}
-} // namespace detail
 } // namespace rjk
 
 #endif
@@ -5066,18 +5003,17 @@ public:
         requires(!detail::duck_type<T> && satisfies<T, Traits...> && !all_const &&
                  std::is_const_v<std::remove_reference_t<T>>)
     constexpr duck_view(T&& obj) =
-        delete ("Cannot pass const object to duck_view with mutable traits");
+        delete("Cannot pass const object to duck_view with mutable traits");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_function_v<std::remove_pointer_t<std::decay_t<T>>>)
-    constexpr duck_view(T&& obj) =
-        delete ("Cannot pass function pointer or reference to duck_view");
+    constexpr duck_view(T&& obj) = delete("Cannot pass function pointer or reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_array_v<std::remove_cvref_t<T>>)
-    constexpr duck_view(T&& obj) = delete ("Cannot pass array reference to duck_view");
+    constexpr duck_view(T&& obj) = delete("Cannot pass array reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
