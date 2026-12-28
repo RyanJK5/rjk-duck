@@ -3,6 +3,7 @@
 #include <deque>
 #include <fstream>
 #include <filesystem>
+#include <ranges>
 #include <gtest/gtest.h>
 
 struct Serializable {
