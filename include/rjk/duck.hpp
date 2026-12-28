@@ -1991,6 +1991,11 @@ consteval bool satisfies_trait(std::meta::info type, std::meta::info trait) {
     return satisfies_trait(type, trait, trait_members(trait));
 }
 
+// Whether Type satisfies Trait, checked once for every spelling of Type (T&,
+// const T&, ...) that decays to it.
+template <std::meta::info Type, typename Trait>
+constexpr inline bool satisfies_trait_v = satisfies_trait(Type, ^^Trait, members_for<Trait>);
+
 consteval std::string operator_to_string(std::meta::info member) {
     const auto kind_identifier = [=] -> std::string_view {
         switch (op_kind_of(member)) {
@@ -2111,9 +2116,8 @@ concept trait = !detail::trait_issue_for<Trait>.has_value();
 // An invalid trait is a compile error naming the problem, or, without
 // exceptions, makes this false.
 template <typename T, typename... Traits>
-concept satisfies = (detail::report_trait_issue<Traits>() && ...) && [] consteval {
-    return (detail::satisfies_trait(decay(^^T), ^^Traits) && ...);
-}();
+concept satisfies = (detail::report_trait_issue<Traits>() && ...) &&
+                    (detail::satisfies_trait_v<decay(^^T), Traits> && ...);
 
 // Why T doesn't satisfy Traits, for a static_assert message. Empty if it does.
 template <typename T, typename... Traits>
