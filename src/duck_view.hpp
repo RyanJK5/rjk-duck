@@ -10,9 +10,9 @@ template <typename... Traits>
     requires detail::valid_trait_set<Traits...>
 class duck_view : public detail::duck_behavior_base<duck_view<Traits...>> {
 private:
-    using duck_base_t = detail::make_duck_base_t<duck_view>;
-    using vtable_gen_t = duck_base_t::vtable_gen_t;
-    using util = duck_base_t::util;
+    using canonical_traits = detail::canonical_traits<duck_view>;
+    using vtable_gen_t = canonical_traits::vtable_gen_t;
+    using util = canonical_traits::util;
 
     constexpr static bool all_const = sizeof...(Traits) > 0 && (std::is_const_v<Traits> && ...);
 
@@ -23,18 +23,17 @@ public:
         requires(!detail::duck_type<T> && satisfies<T, Traits...> && !all_const &&
                  std::is_const_v<std::remove_reference_t<T>>)
     constexpr duck_view(T&& obj) =
-        delete ("Cannot pass const object to duck_view with mutable traits");
+        delete("Cannot pass const object to duck_view with mutable traits");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_function_v<std::remove_pointer_t<std::decay_t<T>>>)
-    constexpr duck_view(T&& obj) =
-        delete ("Cannot pass function pointer or reference to duck_view");
+    constexpr duck_view(T&& obj) = delete("Cannot pass function pointer or reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_array_v<std::remove_cvref_t<T>>)
-    constexpr duck_view(T&& obj) = delete ("Cannot pass array reference to duck_view");
+    constexpr duck_view(T&& obj) = delete("Cannot pass array reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
@@ -58,7 +57,7 @@ public:
 
     template <detail::slot_id Slot, typename Wrapper, detail::fn_qualifiers Qualifiers,
               typename Func>
-    friend class duck_base_t::vtable_function;
+    friend class canonical_traits::wrapper_gen::vtable_function;
 
 #ifdef __cpp_rtti
     template <typename T, typename Duck>
@@ -131,9 +130,6 @@ duck_view(T&&) -> duck_view<>;
 template <typename... Traits>
     requires detail::valid_trait_set<Traits...>
 class duck_ptr {
-private:
-    using duck_base_t = duck_view<Traits...>::duck_base_t;
-
 public:
     constexpr duck_ptr() noexcept = default;
     constexpr duck_ptr(std::nullopt_t) noexcept {}

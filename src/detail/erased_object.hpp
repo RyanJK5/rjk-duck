@@ -4,7 +4,7 @@
 #include <cassert>
 
 #include "detail/vtable_caller.hpp"
-#include "detail/duck_base.hpp"
+#include "detail/canonical_traits.hpp"
 
 #include <concepts>
 #include <memory>

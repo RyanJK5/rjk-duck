@@ -17,9 +17,9 @@ template <typename... Traits>
     requires detail::valid_trait_set<Traits...>
 class duck : public detail::duck_behavior_base<duck<Traits...>> {
 private:
-    using duck_base_t = detail::make_duck_base_t<duck>;
-    using util = duck_base_t::util;
-    using storage_t = detail::erased_object<typename duck_base_t::vtable_gen_t>;
+    using canonical_traits = detail::canonical_traits<duck>;
+    using util = canonical_traits::util;
+    using storage_t = detail::erased_object<typename canonical_traits::vtable_gen_t>;
 
     template <typename T, typename... Args>
     constexpr static bool nothrow_constructor =
@@ -108,7 +108,7 @@ public:
 
     template <detail::slot_id Slot, typename Wrapper, detail::fn_qualifiers Qualifiers,
               typename Func>
-    friend class duck_base_t::vtable_function;
+    friend class canonical_traits::wrapper_gen::vtable_function;
 
     template <typename... OtherTraits>
         requires detail::valid_trait_set<OtherTraits...>
@@ -310,7 +310,7 @@ namespace detail {
 // without having to store a pointer to it. Each vtable_function
 // is the only member of its respective vtable_function_wrapper
 // class, which is standard layout. This makes the reinterpret_cast
-// below well-defined. Then, since duck inherits from vtable_wrapper,
+// below well-defined. Then, since duck inherits from wrapper_generator,
 // which inherits from each vtable_function_wrapper, the static_cast
 // is also a well-defined downcast.
 
@@ -321,7 +321,7 @@ namespace detail {
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Derived& duck_base<Derived, Traits...>::vtable_function<
+constexpr Derived& wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::trace_to_duck() noexcept {
     if consteval {
         void* voided = this;
@@ -336,7 +336,7 @@ constexpr Derived& duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr const Derived& duck_base<Derived, Traits...>::vtable_function<
+constexpr const Derived& wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::trace_to_duck() const noexcept {
     if consteval {
         const void* voided = this;
@@ -351,7 +351,7 @@ constexpr const Derived& duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers,
     Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::none)
@@ -364,7 +364,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers,
     Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) & noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::lvalue_ref)
@@ -377,7 +377,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers,
     Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) && noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::rvalue_ref)
@@ -390,7 +390,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) const
     noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::is_const)
@@ -403,7 +403,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args)
     const& noexcept(Noexcept)
     requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::lvalue_ref))
@@ -416,7 +416,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args)
     const&& noexcept(Noexcept)
     requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::rvalue_ref))

@@ -24,7 +24,7 @@ consteval static bool is_duck_type(std::meta::info type) {
     if (!has_template_arguments(type)) {
         return false;
     }
-    if (template_of(type) != ^^duck&& template_of(type) != ^^duck_view) {
+    if (template_of(type) != ^^duck && template_of(type) != ^^duck_view) {
         return false;
     }
     return true;

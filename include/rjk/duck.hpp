@@ -2027,13 +2027,9 @@ constexpr std::string_view why_not = [] consteval -> std::string_view {
 #define RJK_DUCK_BEHAVIOR_BASE_HPP
 
 
-/*** Start of inlined file: duck_base.hpp ***/
-#ifndef RJK_DUCK_BASE_HPP
-#define RJK_DUCK_BASE_HPP
-
-#include <functional>
-#include <meta>
-#include <ranges>
+/*** Start of inlined file: canonical_traits.hpp ***/
+#ifndef CANONICAL_TRAITS_HPP
+#define CANONICAL_TRAITS_HPP
 
 
 /*** Start of inlined file: vtable_generator.hpp ***/
@@ -2922,182 +2918,9 @@ consteval std::meta::info make_vtable_generator(std::meta::info duck_type) {
 /*** End of inlined file: vtable_generator.hpp ***/
 
 
-/*** Start of inlined file: vtable_caller.hpp ***/
-#ifndef RJK_VTABLE_CALLER_HPP
-#define RJK_VTABLE_CALLER_HPP
-
-#include <optional>
-
-// Abstraction around vtable to support both regular virtual dispatch and
-// inlined function calls.
-
-namespace rjk::detail {
-
-// Holds a duck's (owning_table) or duck_view's (view_table) table, along with
-// copies of its [[=rjk::direct]] slots.
-template <typename VtableGenerator, typename Table>
-class vtable_caller {
-private:
-    constexpr static auto ctx = std::meta::access_context::unprivileged();
-
-    using allocator = options_data<VtableGenerator>::allocator;
-    using storage_type = VtableGenerator::storage_type;
-
-    constexpr static bool owning = std::same_as<Table, typename VtableGenerator::owning_table>;
-
-    struct inlined_functions;
-
-    consteval {
-        std::vector<std::meta::info> members{};
-
-        template for (constexpr auto trait_index :
-                      std::views::indices(VtableGenerator::traits.size())) {
-            // clang-format off
-            const auto& trait_members = members_for<typename [: VtableGenerator::traits[trait_index] :]>;
-            // clang-format on
-            for (const auto [index, member] : std::views::enumerate(trait_members)) {
-                if (!is_user_provided(member)) {
-                    continue;
-                }
-                if (detail::is_flag_set(member, direct)) {
-                    const auto slot = VtableGenerator::make_vtable_member(
-                        member, index_to_slot_name(trait_index, index),
-                        owning ? ^^storage_type : ^^void);
-                    members.push_back(slot);
-                }
-            }
-        }
-        define_aggregate(^^inlined_functions, members);
-    }
-
-    constexpr static auto inlined_funcs =
-        define_static_array(nonstatic_data_members_of(^^inlined_functions, ctx));
-
-    consteval static std::optional<std::meta::info> inlined_function(slot_id slot) {
-        const auto name = index_to_slot_name(slot.trait_index, slot.member_index);
-        for (const auto member : inlined_funcs) {
-            if (identifier_of(member) == name) {
-                return member;
-            }
-        }
-        return std::nullopt;
-    }
-
-    constexpr static const auto& view_of(const Table& table) noexcept {
-        if constexpr (owning) {
-            return table.view;
-        } else {
-            return table;
-        }
-    }
-
-    constexpr static const Table* null_table() noexcept {
-        if constexpr (owning) {
-            return &VtableGenerator::null_owning_vtable;
-        } else {
-            return &VtableGenerator::null_vtable;
-        }
-    }
-
-    // A duck calls its owning table's slots, which take its storage; a view
-    // calls its view table's, which take the object's address.
-    template <slot_id Slot>
-    constexpr static auto slot_of(const Table& table) noexcept {
-        if constexpr (owning) {
-            return VtableGenerator::template owning_slot<Slot>(table);
-        } else {
-            return VtableGenerator::template slot<Slot>(table);
-        }
-    }
-
-    constexpr static inlined_functions
-    inline_from_vtable([[maybe_unused]] const Table* table) noexcept {
-        inlined_functions ret;
-        template for (constexpr auto member : inlined_funcs) {
-            constexpr static auto indices = extract_indices(identifier_of(member));
-            ret.[:member:] = slot_of<slot_id{indices.trait_index, indices.member_index}>(*table);
-        }
-        return ret;
-    }
-
-public:
-    constexpr vtable_caller() noexcept
-        : m_inlined(inline_from_vtable(null_table())), m_vtable(null_table()) {}
-
-    constexpr explicit vtable_caller(const Table* table) noexcept
-        : m_inlined(inline_from_vtable(table)), m_vtable(table) {}
-
-    constexpr void reset() noexcept { m_vtable = null_table(); }
-    constexpr const Table* get_vtable() const noexcept { return m_vtable; }
-
-#ifdef __cpp_rtti
-    constexpr const std::type_info& type_id() const noexcept
-        requires VtableGenerator::has_rtti
-    {
-        return VtableGenerator::type_id(view_of(*m_vtable));
-    }
-
-    // Compares type_info rather than table or tag addresses, which can differ
-    // for the same type across shared libraries.
-    template <typename T>
-    constexpr bool has_type() const noexcept
-        requires VtableGenerator::has_rtti
-    {
-        return type_id() == typeid(T);
-    }
-#endif
-
-    template <slot_id Slot, bool Noexcept, typename... Args>
-    constexpr decltype(auto) call(auto* underlying, Args&&... args) const noexcept(Noexcept) {
-        constexpr static auto inlined = inlined_function(Slot);
-        if constexpr (inlined.has_value()) {
-            return m_inlined.[:*inlined:](underlying, std::forward<Args>(args)...);
-        } else {
-            return slot_of<Slot>(*m_vtable)(underlying, std::forward<Args>(args)...);
-        }
-    }
-
-    constexpr storage_kind get_kind() const noexcept
-        requires owning
-    {
-        return m_vtable->kind;
-    }
-
-    constexpr void destroy(storage_type& storage, const allocator& alloc) const noexcept
-        requires owning
-    {
-        m_vtable->destroy(storage, alloc);
-    }
-
-    constexpr void relocate(storage_type& src, storage_type& dest,
-                            const allocator& alloc) const noexcept
-        requires owning
-    {
-        m_vtable->relocate(src, dest, alloc);
-    }
-
-    constexpr void move(void* src, storage_type& dest, const allocator& alloc) const
-        requires owning
-    {
-        m_vtable->move(src, dest, alloc);
-    }
-
-    constexpr void copy(const void* src, storage_type& dest, const allocator& alloc) const
-        requires owning
-    {
-        m_vtable->copy(src, dest, alloc);
-    }
-
-private:
-    [[no_unique_address]] inlined_functions m_inlined;
-    const Table* m_vtable;
-};
-
-} // namespace rjk::detail
-
-#endif // RJK_VTABLE_CALLER_HPP
-
-/*** End of inlined file: vtable_caller.hpp ***/
+/*** Start of inlined file: wrapper_generator.hpp ***/
+#ifndef RJK_WRAPPER_GENERATOR_HPP
+#define RJK_WRAPPER_GENERATOR_HPP
 
 
 /*** Start of inlined file: subsumption_utils.hpp ***/
@@ -3213,18 +3036,10 @@ private:
 namespace rjk::detail {
 
 template <typename Derived, typename... Traits>
-class duck_base {
-    // First, so it runs before any trait member is used. In satisfies, the
-    // error would only make the constraint fail.
-    consteval { (report_trait_issue<Traits>(), ...); }
-
+class wrapper_generator {
 public:
-protected:
     using vtable_gen_t = vtable_generator<Traits...>;
 
-    using util = subsumption_utils<Derived, Traits...>;
-
-protected:
     // Wraps a vtable_function with a name, so we can get myDuck.foo() syntax.
     template <fixed_string Identifier>
     struct vtable_function_wrapper;
@@ -3242,7 +3057,7 @@ protected:
     class vtable_function;
 
     template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
-              typename... Args>
+                typename... Args>
     class vtable_function<Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)> {
     public:
         constexpr Ret operator()(Args... args) noexcept(Noexcept)
@@ -3286,7 +3101,6 @@ protected:
         friend struct overload_set;
     };
 
-protected:
     consteval static std::meta::info make_wrapper(std::meta::info member, slot_id slot) {
         const auto full_sig = type_of(member);
         const auto sig = remove_fn_qualifiers(full_sig);
@@ -3295,8 +3109,8 @@ protected:
             is_duck_view(^^Derived) ? fn_qualifiers::is_const : qualifiers_of(full_sig);
 
         return substitute(^^vtable_function,
-                          {std::meta::reflect_constant(slot), vtable_function_wrapper_for(member),
-                           std::meta::reflect_constant(qualifiers), sig});
+                            {std::meta::reflect_constant(slot), vtable_function_wrapper_for(member),
+                            std::meta::reflect_constant(qualifiers), sig});
     }
 
     // TODO: Rewrite using map / unordered_map once constexpr support is available
@@ -3361,7 +3175,7 @@ protected:
 
     // This generates a unique vtable_function_wrapper for each overload set
     // in the tags.
-    consteval {
+    consteval static void create_all_wrappers() {
         for (const auto& name : group_by_name()) {
             const fixed_string fixed_str{name};
             const auto wrapper_type =
@@ -3374,13 +3188,15 @@ protected:
         }
     }
 
-    // vtable_wrapper inherits from all of the vtable_function_wrappers we just
+    consteval { create_all_wrappers(); }
+
+    // wrapper_generator inherits from all of the vtable_function_wrappers we just
     // defined. When duck inherits from this class, it will therefore pull in
     // all of the .foo() and .bar() methods directly.
     template <typename... VtableFuncs>
-    struct vtable_wrapper_impl : VtableFuncs... {};
+    struct wrapper_generator_impl : VtableFuncs... {};
 
-    consteval static auto create_vtable_wrapper_impl() {
+    consteval static auto create_wrapper_generator() {
         const auto names = group_by_name();
         std::vector<std::meta::info> bases{};
         for (const auto& name : names) {
@@ -3389,28 +3205,45 @@ protected:
                 substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(fixed_str)}));
         }
 
-        return substitute(^^vtable_wrapper_impl, bases);
+        return substitute(^^wrapper_generator_impl, bases);
     }
-
-    using vtable_wrapper = [:create_vtable_wrapper_impl():];
+public:
+    using type = [:create_wrapper_generator():];
 };
 
-consteval std::meta::info make_duck_base(std::meta::info derived) {
+}
+
+#endif
+/*** End of inlined file: wrapper_generator.hpp ***/
+
+namespace rjk::detail {
+
+template <typename Derived, typename... Traits>
+struct canonical_traits_impl {
+    consteval { (report_trait_issue<Traits>(), ...); }
+
+    using wrapper_gen = wrapper_generator<Derived, Traits...>;
+    using wrapper = wrapper_gen::type;
+
+    using vtable_gen_t = vtable_generator<Traits...>;
+    using util = subsumption_utils<Derived, Traits...>;
+};
+
+consteval std::meta::info make_canonical_traits(std::meta::info derived) {
     auto traits = template_arguments_of(derived);
 
     std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
 
-    return substitute(^^duck_base, std::views::concat(std::views::single(derived), traits));
+    return substitute(^^canonical_traits_impl, std::views::concat(std::views::single(derived), traits));
 }
 
 template <typename Duck>
-using make_duck_base_t = [:make_duck_base(^^Duck):];
+using canonical_traits = [:make_canonical_traits(^^Duck):];
 
-} // namespace rjk::detail
+}
 
 #endif
-
-/*** End of inlined file: duck_base.hpp ***/
+/*** End of inlined file: canonical_traits.hpp ***/
 
 #include <cassert>
 #include <stdexcept>
@@ -3431,14 +3264,11 @@ namespace detail {
 // such as operator overloading and user-defined vtable functions. Both duck
 // and duck_view inherit from this class to avoid code duplication.
 template <typename Derived>
-class duck_behavior_base : protected make_duck_base_t<Derived>,
-                           public make_duck_base_t<Derived>::vtable_wrapper {
+class duck_behavior_base : public canonical_traits<Derived>::wrapper {
 private:
-    using duck_base_t = detail::make_duck_base_t<Derived>;
-
-// most operators are generated as friends via generate_operators.py,
-// since there is currently no way to easily reflect between std::meta::operators
-// and the actual operator functions.
+    // most operators are generated as friends via generate_operators.py,
+    // since there is currently no way to easily reflect between std::meta::operators
+    // and the actual operator functions.
 
 /*** Start of inlined file: operator_friends.inl ***/
 // This file was automatically generated by generate_operators.py.
@@ -4209,6 +4039,184 @@ typeid_of(const Duck& d) noexcept = delete ("typeid_of requires rjk::rtti");
 
 #include <cassert>
 
+
+/*** Start of inlined file: vtable_caller.hpp ***/
+#ifndef RJK_VTABLE_CALLER_HPP
+#define RJK_VTABLE_CALLER_HPP
+
+#include <optional>
+
+// Abstraction around vtable to support both regular virtual dispatch and
+// inlined function calls.
+
+namespace rjk::detail {
+
+// Holds a duck's (owning_table) or duck_view's (view_table) table, along with
+// copies of its [[=rjk::direct]] slots.
+template <typename VtableGenerator, typename Table>
+class vtable_caller {
+private:
+    constexpr static auto ctx = std::meta::access_context::unprivileged();
+
+    using allocator = options_data<VtableGenerator>::allocator;
+    using storage_type = VtableGenerator::storage_type;
+
+    constexpr static bool owning = std::same_as<Table, typename VtableGenerator::owning_table>;
+
+    struct inlined_functions;
+
+    consteval {
+        std::vector<std::meta::info> members{};
+
+        template for (constexpr auto trait_index :
+                      std::views::indices(VtableGenerator::traits.size())) {
+            // clang-format off
+            const auto& trait_members = members_for<typename [: VtableGenerator::traits[trait_index] :]>;
+            // clang-format on
+            for (const auto [index, member] : std::views::enumerate(trait_members)) {
+                if (!is_user_provided(member)) {
+                    continue;
+                }
+                if (detail::is_flag_set(member, direct)) {
+                    const auto slot = VtableGenerator::make_vtable_member(
+                        member, index_to_slot_name(trait_index, index),
+                        owning ? ^^storage_type : ^^void);
+                    members.push_back(slot);
+                }
+            }
+        }
+        define_aggregate(^^inlined_functions, members);
+    }
+
+    constexpr static auto inlined_funcs =
+        define_static_array(nonstatic_data_members_of(^^inlined_functions, ctx));
+
+    consteval static std::optional<std::meta::info> inlined_function(slot_id slot) {
+        const auto name = index_to_slot_name(slot.trait_index, slot.member_index);
+        for (const auto member : inlined_funcs) {
+            if (identifier_of(member) == name) {
+                return member;
+            }
+        }
+        return std::nullopt;
+    }
+
+    constexpr static const auto& view_of(const Table& table) noexcept {
+        if constexpr (owning) {
+            return table.view;
+        } else {
+            return table;
+        }
+    }
+
+    constexpr static const Table* null_table() noexcept {
+        if constexpr (owning) {
+            return &VtableGenerator::null_owning_vtable;
+        } else {
+            return &VtableGenerator::null_vtable;
+        }
+    }
+
+    // A duck calls its owning table's slots, which take its storage; a view
+    // calls its view table's, which take the object's address.
+    template <slot_id Slot>
+    constexpr static auto slot_of(const Table& table) noexcept {
+        if constexpr (owning) {
+            return VtableGenerator::template owning_slot<Slot>(table);
+        } else {
+            return VtableGenerator::template slot<Slot>(table);
+        }
+    }
+
+    constexpr static inlined_functions
+    inline_from_vtable([[maybe_unused]] const Table* table) noexcept {
+        inlined_functions ret;
+        template for (constexpr auto member : inlined_funcs) {
+            constexpr static auto indices = extract_indices(identifier_of(member));
+            ret.[:member:] = slot_of<slot_id{indices.trait_index, indices.member_index}>(*table);
+        }
+        return ret;
+    }
+
+public:
+    constexpr vtable_caller() noexcept
+        : m_inlined(inline_from_vtable(null_table())), m_vtable(null_table()) {}
+
+    constexpr explicit vtable_caller(const Table* table) noexcept
+        : m_inlined(inline_from_vtable(table)), m_vtable(table) {}
+
+    constexpr void reset() noexcept { m_vtable = null_table(); }
+    constexpr const Table* get_vtable() const noexcept { return m_vtable; }
+
+#ifdef __cpp_rtti
+    constexpr const std::type_info& type_id() const noexcept
+        requires VtableGenerator::has_rtti
+    {
+        return VtableGenerator::type_id(view_of(*m_vtable));
+    }
+
+    // Compares type_info rather than table or tag addresses, which can differ
+    // for the same type across shared libraries.
+    template <typename T>
+    constexpr bool has_type() const noexcept
+        requires VtableGenerator::has_rtti
+    {
+        return type_id() == typeid(T);
+    }
+#endif
+
+    template <slot_id Slot, bool Noexcept, typename... Args>
+    constexpr decltype(auto) call(auto* underlying, Args&&... args) const noexcept(Noexcept) {
+        constexpr static auto inlined = inlined_function(Slot);
+        if constexpr (inlined.has_value()) {
+            return m_inlined.[:*inlined:](underlying, std::forward<Args>(args)...);
+        } else {
+            return slot_of<Slot>(*m_vtable)(underlying, std::forward<Args>(args)...);
+        }
+    }
+
+    constexpr storage_kind get_kind() const noexcept
+        requires owning
+    {
+        return m_vtable->kind;
+    }
+
+    constexpr void destroy(storage_type& storage, const allocator& alloc) const noexcept
+        requires owning
+    {
+        m_vtable->destroy(storage, alloc);
+    }
+
+    constexpr void relocate(storage_type& src, storage_type& dest,
+                            const allocator& alloc) const noexcept
+        requires owning
+    {
+        m_vtable->relocate(src, dest, alloc);
+    }
+
+    constexpr void move(void* src, storage_type& dest, const allocator& alloc) const
+        requires owning
+    {
+        m_vtable->move(src, dest, alloc);
+    }
+
+    constexpr void copy(const void* src, storage_type& dest, const allocator& alloc) const
+        requires owning
+    {
+        m_vtable->copy(src, dest, alloc);
+    }
+
+private:
+    [[no_unique_address]] inlined_functions m_inlined;
+    const Table* m_vtable;
+};
+
+} // namespace rjk::detail
+
+#endif // RJK_VTABLE_CALLER_HPP
+
+/*** End of inlined file: vtable_caller.hpp ***/
+
 #include <concepts>
 #include <memory>
 #include <utility>
@@ -4624,9 +4632,9 @@ template <typename... Traits>
     requires detail::valid_trait_set<Traits...>
 class duck : public detail::duck_behavior_base<duck<Traits...>> {
 private:
-    using duck_base_t = detail::make_duck_base_t<duck>;
-    using util = duck_base_t::util;
-    using storage_t = detail::erased_object<typename duck_base_t::vtable_gen_t>;
+    using canonical_traits = detail::canonical_traits<duck>;
+    using util = canonical_traits::util;
+    using storage_t = detail::erased_object<typename canonical_traits::vtable_gen_t>;
 
     template <typename T, typename... Args>
     constexpr static bool nothrow_constructor =
@@ -4715,7 +4723,7 @@ public:
 
     template <detail::slot_id Slot, typename Wrapper, detail::fn_qualifiers Qualifiers,
               typename Func>
-    friend class duck_base_t::vtable_function;
+    friend class canonical_traits::wrapper_gen::vtable_function;
 
     template <typename... OtherTraits>
         requires detail::valid_trait_set<OtherTraits...>
@@ -4917,7 +4925,7 @@ namespace detail {
 // without having to store a pointer to it. Each vtable_function
 // is the only member of its respective vtable_function_wrapper
 // class, which is standard layout. This makes the reinterpret_cast
-// below well-defined. Then, since duck inherits from vtable_wrapper,
+// below well-defined. Then, since duck inherits from wrapper_generator,
 // which inherits from each vtable_function_wrapper, the static_cast
 // is also a well-defined downcast.
 
@@ -4928,7 +4936,7 @@ namespace detail {
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Derived& duck_base<Derived, Traits...>::vtable_function<
+constexpr Derived& wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::trace_to_duck() noexcept {
     if consteval {
         void* voided = this;
@@ -4943,7 +4951,7 @@ constexpr Derived& duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr const Derived& duck_base<Derived, Traits...>::vtable_function<
+constexpr const Derived& wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::trace_to_duck() const noexcept {
     if consteval {
         const void* voided = this;
@@ -4958,7 +4966,7 @@ constexpr const Derived& duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers,
     Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::none)
@@ -4971,7 +4979,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers,
     Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) & noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::lvalue_ref)
@@ -4984,7 +4992,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers,
     Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) && noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::rvalue_ref)
@@ -4997,7 +5005,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args) const
     noexcept(Noexcept)
     requires(Qualifiers == fn_qualifiers::is_const)
@@ -5010,7 +5018,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args)
     const& noexcept(Noexcept)
     requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::lvalue_ref))
@@ -5023,7 +5031,7 @@ constexpr Ret duck_base<Derived, Traits...>::vtable_function<
 template <typename Derived, typename... Traits>
 template <slot_id Slot, typename Wrapper, fn_qualifiers Qualifiers, bool Noexcept, typename Ret,
           typename... Args>
-constexpr Ret duck_base<Derived, Traits...>::vtable_function<
+constexpr Ret wrapper_generator<Derived, Traits...>::vtable_function<
     Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)>::operator()(Args... args)
     const&& noexcept(Noexcept)
     requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::rvalue_ref))
@@ -5045,9 +5053,9 @@ template <typename... Traits>
     requires detail::valid_trait_set<Traits...>
 class duck_view : public detail::duck_behavior_base<duck_view<Traits...>> {
 private:
-    using duck_base_t = detail::make_duck_base_t<duck_view>;
-    using vtable_gen_t = duck_base_t::vtable_gen_t;
-    using util = duck_base_t::util;
+    using canonical_traits = detail::canonical_traits<duck_view>;
+    using vtable_gen_t = canonical_traits::vtable_gen_t;
+    using util = canonical_traits::util;
 
     constexpr static bool all_const = sizeof...(Traits) > 0 && (std::is_const_v<Traits> && ...);
 
@@ -5093,7 +5101,7 @@ public:
 
     template <detail::slot_id Slot, typename Wrapper, detail::fn_qualifiers Qualifiers,
               typename Func>
-    friend class duck_base_t::vtable_function;
+    friend class canonical_traits::wrapper_gen::vtable_function;
 
 #ifdef __cpp_rtti
     template <typename T, typename Duck>
@@ -5166,9 +5174,6 @@ duck_view(T&&) -> duck_view<>;
 template <typename... Traits>
     requires detail::valid_trait_set<Traits...>
 class duck_ptr {
-private:
-    using duck_base_t = duck_view<Traits...>::duck_base_t;
-
 public:
     constexpr duck_ptr() noexcept = default;
     constexpr duck_ptr(std::nullopt_t) noexcept {}

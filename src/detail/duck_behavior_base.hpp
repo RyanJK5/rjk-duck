@@ -1,7 +1,7 @@
 #ifndef RJK_DUCK_BEHAVIOR_BASE_HPP
 #define RJK_DUCK_BEHAVIOR_BASE_HPP
 
-#include "detail/duck_base.hpp"
+#include "detail/canonical_traits.hpp"
 
 #include <cassert>
 #include <stdexcept>
@@ -22,11 +22,8 @@ namespace detail {
 // such as operator overloading and user-defined vtable functions. Both duck
 // and duck_view inherit from this class to avoid code duplication.
 template <typename Derived>
-class duck_behavior_base : protected make_duck_base_t<Derived>,
-                           public make_duck_base_t<Derived>::vtable_wrapper {
+class duck_behavior_base : public canonical_traits<Derived>::wrapper {
 private:
-    using duck_base_t = detail::make_duck_base_t<Derived>;
-
 // most operators are generated as friends via generate_operators.py,
 // since there is currently no way to easily reflect between std::meta::operators
 // and the actual operator functions.
@@ -142,16 +139,16 @@ constexpr const std::type_info& typeid_of(const Duck& d) noexcept {
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr auto* get_if(Duck* self) noexcept = delete ("get_if requires rjk::rtti");
+constexpr auto* get_if(Duck* self) noexcept = delete("get_if requires rjk::rtti");
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr decltype(auto) get(Duck&& self) = delete ("get requires rjk::rtti");
+constexpr decltype(auto) get(Duck&& self) = delete("get requires rjk::rtti");
 
 template <detail::duck_type Duck>
     requires(!detail::has_rtti(^^Duck))
 constexpr const std::type_info&
-typeid_of(const Duck& d) noexcept = delete ("typeid_of requires rjk::rtti");
+typeid_of(const Duck& d) noexcept = delete("typeid_of requires rjk::rtti");
 
 } // namespace rjk
 #endif
