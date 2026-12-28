@@ -3125,28 +3125,14 @@ public:
         // which inherits from each vtable_function_wrapper, the static_cast
         // is also a well-defined downcast.
 
-        // We can't use reinterpret_cast at compile time, but can accomplish
-        // essentially the same thing by casting to void first in the consteval
-        // branch.
         constexpr Derived& trace_to_duck() noexcept {
-            if consteval {
-                void* voided = this;
-                auto* wrapper = static_cast<Wrapper*>(voided);
-                return *static_cast<Derived*>(wrapper);
-            } else {
-                auto* wrapper = reinterpret_cast<Wrapper*>(this);
-                return *static_cast<Derived*>(wrapper);
-            }
+            auto* wrapper = reinterpret_cast<Wrapper*>(this);
+            return *static_cast<Derived*>(wrapper);
         }
+
         constexpr const Derived& trace_to_duck() const noexcept {
-            if consteval {
-                const void* voided = this;
-                const auto* wrapper = static_cast<const Wrapper*>(voided);
-                return *static_cast<const Derived*>(wrapper);
-            } else {
-                const auto* wrapper = reinterpret_cast<const Wrapper*>(this);
-                return *static_cast<const Derived*>(wrapper);
-            }
+            const auto* wrapper = reinterpret_cast<const Wrapper*>(this);
+            return *static_cast<const Derived*>(wrapper);
         }
 
         template <fixed_string Identifier>
