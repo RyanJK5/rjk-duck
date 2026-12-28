@@ -37,7 +37,8 @@ consteval bool has_copy_constructor(std::span<const std::meta::info> members) {
 
 consteval std::string index_to_slot_name(std::integral auto trait_index,
                                          std::integral auto member_index) {
-    return "slot_" + index_to_string(trait_index) + "_" + index_to_string(member_index);
+    return indexed_name(
+        "slot_", {static_cast<std::size_t>(trait_index), static_cast<std::size_t>(member_index)});
 }
 // slot_0_1
 
@@ -157,11 +158,11 @@ struct vtable_generator {
     }
 
     consteval static std::string trait_name(std::size_t index) {
-        return "trait_" + index_to_string(index);
+        return indexed_name("trait_", {index});
     }
 
     consteval static std::string to_trait_name(std::size_t index) {
-        return "to_trait_" + index_to_string(index);
+        return indexed_name("to_trait_", {index});
     }
 
     // A const member of a single mutable trait has its slot in const_part.
