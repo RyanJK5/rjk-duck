@@ -31,8 +31,154 @@
 
 #include <type_traits>
 #include <meta>
-#include <span>
 #include <vector>
+
+
+/*** Start of inlined file: meta_util.hpp ***/
+#ifndef RJK_META_UTIL_HPP
+#define RJK_META_UTIL_HPP
+
+#include <array>
+#include <concepts>
+#include <meta>
+#include <vector>
+
+namespace rjk::detail {
+
+template <typename... Callables>
+struct overload_set : Callables... {
+    using Callables::operator()...;
+};
+
+// Pushes back one at a time: append_range and converting a vector to a span
+// both cost far more to compile.
+consteval void append(std::vector<std::meta::info>& to, const std::vector<std::meta::info>& from) {
+    for (const auto info : from) {
+        to.push_back(info);
+    }
+}
+
+// Searches the given type using search_func, and also all of the bases of that
+// type.
+consteval std::vector<std::meta::info> recursive_search(std::meta::info type, auto search_func,
+                                                        std::meta::access_context ctx,
+                                                        auto... search_args) {
+    auto result = search_func(type, search_args...);
+    for (const auto base : bases_of(type, ctx)) {
+        append(result, recursive_search(type_of(base), search_func, ctx, search_args...));
+    }
+    return result;
+}
+
+// goes through all members of a class, including its base classes' members.
+consteval std::vector<std::meta::info> all_members_of(std::meta::info class_type) {
+    const auto ctx = std::meta::access_context::unprivileged();
+
+    return recursive_search(class_type, std::meta::members_of, ctx, ctx);
+}
+
+// returns a vector of the provided type and all of its bases, all the way up
+// the inheritance chain.
+consteval std::vector<std::meta::info> family_tree_for(std::meta::info class_type) {
+    const auto ctx = std::meta::access_context::unprivileged();
+
+    return recursive_search(class_type, [](auto base) { return std::vector{base}; }, ctx);
+}
+
+// 0, 1, ..., N - 1, to expand over with template for.
+template <std::size_t N>
+constexpr inline auto indices = [] {
+    std::array<std::size_t, N> is{};
+    for (std::size_t i{}; i < N; ++i) {
+        is[i] = i;
+    }
+    return is;
+}();
+
+consteval std::vector<std::meta::info> parameter_types_of(std::meta::info function) {
+    std::vector<std::meta::info> types{};
+    for (const auto param : parameters_of(function)) {
+        types.push_back(type_of(param));
+    }
+    return types;
+}
+
+consteval bool contains(const std::vector<std::meta::info>& infos, std::meta::info info) {
+    for (const auto i : infos) {
+        if (i == info) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <std::meta::info>
+struct meta_wrapper_helper {};
+
+// Copied from https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4032r1.html#implementation
+consteval std::strong_ordering compare_meta_info(std::meta::info a, std::meta::info b) {
+    constexpr static auto is_exactly_type = [](std::meta::info i) {
+        return is_type(i) && !is_type_alias(i);
+    };
+    if (is_exactly_type(a) && is_exactly_type(b)) {
+        // ensure that on types meta::info ordering is consistent with type_order
+        const auto ordering_info = substitute(^^std::type_order_v, {a, b});
+        return extract<const std::strong_ordering&>(ordering_info);
+    } else if (!is_exactly_type(a) && !is_exactly_type(b)) {
+        // indirect through helper class template for non-type reflections
+        const auto ordering_info =
+            substitute(^^std::type_order_v,
+                       {
+                           substitute(^^meta_wrapper_helper, {std::meta::reflect_constant(a)}),
+                           substitute(^^meta_wrapper_helper, {std::meta::reflect_constant(b)}),
+                       });
+        return extract<const std::strong_ordering&>(ordering_info);
+    } else {
+        // non-types compare less than types
+        return is_exactly_type(a) <=> is_exactly_type(b);
+    }
+}
+
+// Sorts by compare_meta_info. An insertion sort: there are only a few traits,
+// and it's much cheaper to compile than std::ranges::sort.
+consteval std::vector<std::meta::info> sorted(std::vector<std::meta::info> infos) {
+    for (std::size_t i{1}; i < infos.size(); ++i) {
+        for (std::size_t j{i}; j > 0 && std::is_lt(compare_meta_info(infos[j], infos[j - 1]));
+             --j) {
+            std::swap(infos[j], infos[j - 1]);
+        }
+    }
+    return infos;
+}
+
+template <std::integral IndexT>
+consteval std::string index_to_string(IndexT index) {
+    constexpr static IndexT zero{0};
+    constexpr static IndexT ten{10};
+
+    if (index == zero)
+        return std::string{'0'};
+    std::string digits{};
+    while (index > zero) {
+        digits.insert(digits.begin(), '0' + static_cast<char>(index % ten));
+        index /= ten;
+    }
+    return digits;
+}
+
+consteval std::size_t string_to_index(std::string_view str) {
+    std::size_t result{};
+    for (const auto c : str) {
+        result *= 10uz;
+        result += static_cast<std::size_t>(c - '0');
+    }
+    return result;
+}
+} // namespace rjk::detail
+
+#endif
+
+/*** End of inlined file: meta_util.hpp ***/
 
 namespace rjk::detail {
 
@@ -49,7 +195,7 @@ using make_func_meta = make_func_t<typename [:Ret:], typename [:Args:]...>;
 // clang-format on
 
 // Creates a function type from its return type followed by its parameter types.
-consteval std::meta::info make_func(std::span<const std::meta::info> ret_and_args) {
+consteval std::meta::info make_func(const std::vector<std::meta::info>& ret_and_args) {
     std::vector<std::meta::info> template_args{};
     for (const auto arg : ret_and_args) {
         template_args.push_back(reflect_constant(arg));
@@ -60,22 +206,23 @@ consteval std::meta::info make_func(std::span<const std::meta::info> ret_and_arg
 // Creates a function type with the given argument as the first.
 consteval std::meta::info prepend_arg(std::meta::info to_prepend, std::meta::info func) {
     std::vector ret_and_args{return_type_of(func), to_prepend};
-    ret_and_args.append_range(parameters_of(func));
+    append(ret_and_args, parameters_of(func));
     return make_func(ret_and_args);
 }
 
 // type followed by parameters, as template arguments.
 consteval std::vector<std::meta::info> with_first(std::meta::info type,
-                                                  std::span<const std::meta::info> parameters) {
+                                                  const std::vector<std::meta::info>& parameters) {
     std::vector args{type};
-    args.append_range(parameters);
+    append(args, parameters);
     return args;
 }
 
 template <typename T, typename... Args>
 concept subscriptable = requires(T t, Args&&... args) { t[std::forward<Args>(args)...]; };
 
-consteval bool is_subscriptable(std::meta::info type, std::span<const std::meta::info> parameters) {
+consteval bool is_subscriptable(std::meta::info type,
+                                const std::vector<std::meta::info>& parameters) {
     return extract<bool>(substitute(^^subscriptable, with_first(type, parameters)));
 }
 
@@ -86,12 +233,12 @@ template <typename T, typename... Args>
 constexpr inline bool nothrow_subscript_v = noexcept(std::declval<T>()[std::declval<Args>()...]);
 
 consteval bool is_nothrow_subscriptable(std::meta::info type,
-                                        std::span<const std::meta::info> parameters) {
+                                        const std::vector<std::meta::info>& parameters) {
     return extract<bool>(substitute(^^nothrow_subscript_v, with_first(type, parameters)));
 }
 
 consteval std::meta::info subscript_result(std::meta::info type,
-                                           std::span<const std::meta::info> parameters) {
+                                           const std::vector<std::meta::info>& parameters) {
     return dealias(substitute(^^subscript_result_t, with_first(type, parameters)));
 }
 } // namespace rjk::detail
@@ -586,153 +733,12 @@ consteval void display_error(std::string_view message, [[maybe_unused]] std::met
 /*** End of inlined file: display_error.hpp ***/
 
 
-/*** Start of inlined file: meta_util.hpp ***/
-#ifndef RJK_META_UTIL_HPP
-#define RJK_META_UTIL_HPP
-
-#include <array>
-#include <concepts>
-#include <meta>
-#include <span>
-#include <vector>
-
-namespace rjk::detail {
-
-template <typename... Callables>
-struct overload_set : Callables... {
-    using Callables::operator()...;
-};
-
-// Searches the given type using search_func, and also all of the bases of that
-// type.
-consteval std::vector<std::meta::info> recursive_search(std::meta::info type, auto search_func,
-                                                        std::meta::access_context ctx,
-                                                        auto... search_args) {
-    auto result = search_func(type, search_args...);
-    for (const auto base : bases_of(type, ctx)) {
-        result.append_range(recursive_search(type_of(base), search_func, ctx, search_args...));
-    }
-    return result;
-}
-
-// goes through all members of a class, including its base classes' members.
-consteval std::vector<std::meta::info> all_members_of(std::meta::info class_type) {
-    const auto ctx = std::meta::access_context::unprivileged();
-
-    return recursive_search(class_type, std::meta::members_of, ctx, ctx);
-}
-
-// returns a vector of the provided type and all of its bases, all the way up
-// the inheritance chain.
-consteval std::vector<std::meta::info> family_tree_for(std::meta::info class_type) {
-    const auto ctx = std::meta::access_context::unprivileged();
-
-    return recursive_search(class_type, [](auto base) { return std::vector{base}; }, ctx);
-}
-
-// 0, 1, ..., N - 1, to expand over with template for.
-template <std::size_t N>
-constexpr inline auto indices = [] {
-    std::array<std::size_t, N> is{};
-    for (std::size_t i{}; i < N; ++i) {
-        is[i] = i;
-    }
-    return is;
-}();
-
-consteval std::vector<std::meta::info> parameter_types_of(std::meta::info function) {
-    std::vector<std::meta::info> types{};
-    for (const auto param : parameters_of(function)) {
-        types.push_back(type_of(param));
-    }
-    return types;
-}
-
-consteval bool contains(std::span<const std::meta::info> infos, std::meta::info info) {
-    for (const auto i : infos) {
-        if (i == info) {
-            return true;
-        }
-    }
-    return false;
-}
-
-template <std::meta::info>
-struct meta_wrapper_helper {};
-
-// Copied from https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4032r1.html#implementation
-consteval std::strong_ordering compare_meta_info(std::meta::info a, std::meta::info b) {
-    constexpr static auto is_exactly_type = [](std::meta::info i) {
-        return is_type(i) && !is_type_alias(i);
-    };
-    if (is_exactly_type(a) && is_exactly_type(b)) {
-        // ensure that on types meta::info ordering is consistent with type_order
-        const auto ordering_info = substitute(^^std::type_order_v, {a, b});
-        return extract<const std::strong_ordering&>(ordering_info);
-    } else if (!is_exactly_type(a) && !is_exactly_type(b)) {
-        // indirect through helper class template for non-type reflections
-        const auto ordering_info =
-            substitute(^^std::type_order_v,
-                       {
-                           substitute(^^meta_wrapper_helper, {std::meta::reflect_constant(a)}),
-                           substitute(^^meta_wrapper_helper, {std::meta::reflect_constant(b)}),
-                       });
-        return extract<const std::strong_ordering&>(ordering_info);
-    } else {
-        // non-types compare less than types
-        return is_exactly_type(a) <=> is_exactly_type(b);
-    }
-}
-
-// Sorts by compare_meta_info. An insertion sort: there are only a few traits,
-// and it's much cheaper to compile than std::ranges::sort.
-consteval std::vector<std::meta::info> sorted(std::vector<std::meta::info> infos) {
-    for (std::size_t i{1}; i < infos.size(); ++i) {
-        for (std::size_t j{i}; j > 0 && std::is_lt(compare_meta_info(infos[j], infos[j - 1]));
-             --j) {
-            std::swap(infos[j], infos[j - 1]);
-        }
-    }
-    return infos;
-}
-
-template <std::integral IndexT>
-consteval std::string index_to_string(IndexT index) {
-    constexpr static IndexT zero{0};
-    constexpr static IndexT ten{10};
-
-    if (index == zero)
-        return std::string{'0'};
-    std::string digits{};
-    while (index > zero) {
-        digits.insert(digits.begin(), '0' + static_cast<char>(index % ten));
-        index /= ten;
-    }
-    return digits;
-}
-
-consteval std::size_t string_to_index(std::string_view str) {
-    std::size_t result{};
-    for (const auto c : str) {
-        result *= 10uz;
-        result += static_cast<std::size_t>(c - '0');
-    }
-    return result;
-}
-} // namespace rjk::detail
-
-#endif
-
-/*** End of inlined file: meta_util.hpp ***/
-
-
 /*** Start of inlined file: overload_resolution.hpp ***/
 #ifndef RJK_OVERLOAD_RESOLUTION_HPP
 #define RJK_OVERLOAD_RESOLUTION_HPP
 
 #include <concepts>
 #include <meta>
-#include <span>
 #include <vector>
 
 
@@ -807,18 +813,17 @@ concept function_signature = std::is_function_v<T>;
 
 using enum std::meta::operators;
 
-template <typename E, bool Enumerable = std::meta::is_enumerable_type(^^E)>
+template <typename E>
     requires std::is_enum_v<E>
-constexpr std::string_view enum_to_string(E value) {
-    if constexpr (Enumerable) {
-        template for (constexpr auto e : std::define_static_array(std::meta::enumerators_of(^^E))) {
-            if (value == [:e:]) {
-                return std::meta::identifier_of(e);
+consteval std::string_view enum_to_string(E value) {
+    if (is_enumerable_type(^^E)) {
+        for (const auto e : enumerators_of(^^E)) {
+            if (extract<E>(e) == value) {
+                return identifier_of(e);
             }
         }
-    } else {
-        return "<unnamed>";
     }
+    return "<unnamed>";
 }
 } // namespace detail
 
@@ -993,7 +998,7 @@ consteval std::meta::info self_type_for(std::meta::info member, std::meta::info 
 consteval std::vector<std::meta::info>
 candidate_parameters(std::meta::info member, std::meta::info type, const member_info& info) {
     std::vector signature{self_type_for(member, type)};
-    signature.append_range(arg_types_for(member, info));
+    append(signature, arg_types_for(member, info));
     return signature;
 }
 
@@ -1138,36 +1143,36 @@ consteval std::meta::info probe_for(std::size_t index, std::meta::info member, s
         return substitute(^^template_probe, {tag, std::meta::reflect_constant(member)});
     }
     std::vector targs{tag};
-    targs.append_range(candidate_parameters(member, type, info));
+    append(targs, candidate_parameters(member, type, info));
     return substitute(^^overload_probe, targs);
 }
 
 consteval std::meta::info call_for(std::meta::info member, std::meta::info ref_type,
-                                   std::span<const std::meta::info> args) {
+                                   const std::vector<std::meta::info>& args) {
     if (is_function(member) && is_deleted(member)) {
         std::vector targs{ref_type};
-        targs.append_range(args);
+        append(targs, args);
         return substitute(^^deleted_call, targs);
     }
 
     std::vector targs{std::meta::reflect_constant(member), ref_type};
-    targs.append_range(args);
+    append(targs, args);
     return substitute(is_function_template(member) ? ^^member_template_call : ^^member_call, targs);
 }
 
 // Which of `probes` a call with the trait's object and arguments picks: their
 // index, or no_overload. Builds the probe set and evaluates probe_call_winner.
-consteval std::size_t winning_overload(std::span<const std::meta::info> probes,
+consteval std::size_t winning_overload(const std::vector<std::meta::info>& probes,
                                        std::meta::info ref_type,
-                                       std::span<const std::meta::info> args) {
+                                       const std::vector<std::meta::info>& args) {
     std::vector targs{substitute(^^overload_set, probes), ref_type};
-    targs.append_range(args);
+    append(targs, args);
     return extract<std::size_t>(substitute(^^probe_call_winner, targs));
 }
 
 consteval std::meta::info choose_set(std::meta::info type, const member_info& info,
                                      std::meta::info ref_type,
-                                     std::span<const std::meta::info> args) {
+                                     const std::vector<std::meta::info>& args) {
     const auto overloads = overloads_named(type, info);
 
     std::vector<std::meta::info> probes;
@@ -1213,15 +1218,15 @@ consteval std::optional<std::meta::info> impl_probe_for(std::size_t index, std::
         return std::nullopt;
     }
     std::vector targs{tag};
-    targs.append_range(params);
+    append(targs, params);
     return substitute(^^overload_probe, targs);
 }
 
 // The call through an impl member, given the duck's object type.
 consteval std::meta::info impl_call_for(std::meta::info member, std::meta::info self,
-                                        std::span<const std::meta::info> args) {
+                                        const std::vector<std::meta::info>& args) {
     std::vector targs{self};
-    targs.append_range(args);
+    append(targs, args);
     if (is_function(member) && is_deleted(member)) {
         return substitute(^^deleted_call, targs);
     }
@@ -1232,7 +1237,7 @@ consteval std::meta::info impl_call_for(std::meta::info member, std::meta::info 
 // Like choose_set, for the members of an impl specialization.
 consteval std::meta::info choose_impl_set(std::meta::info impl, const member_info& info,
                                           std::meta::info self,
-                                          std::span<const std::meta::info> args) {
+                                          const std::vector<std::meta::info>& args) {
     std::vector<std::meta::info> overloads;
     std::vector<std::meta::info> probes;
     for (const auto member : impl_overloads_named(impl, impl_member_info(info))) {
@@ -1422,7 +1427,9 @@ consteval bool is_strictly_compatible(std::meta::info member, std::meta::info si
 
 // The types a trait may declare static constexpr members of, to configure
 // the ducks it's used in (rjk::options) or its own lookup (rjk::lookup_rule).
-constexpr inline std::array setting_types{^^options, ^^lookup_rule};
+consteval bool is_setting_type(std::meta::info type) {
+    return type == ^^options || type == ^^lookup_rule;
+}
 
 // The static constexpr members of type setting in trait and its bases.
 consteval std::vector<std::meta::info> settings_of(std::meta::info trait, std::meta::info setting) {
@@ -1437,7 +1444,7 @@ consteval std::vector<std::meta::info> settings_of(std::meta::info trait, std::m
         }
     }
     for (const auto base : bases_of(trait, ctx)) {
-        ret.append_range(settings_of(type_of(base), setting));
+        append(ret, settings_of(type_of(base), setting));
     }
     return ret;
 }
@@ -1492,7 +1499,7 @@ consteval bool set_satisfies_with(std::meta::info set, std::meta::info self, std
     std::vector args{std::meta::reflect_constant(set),
                      std::meta::reflect_constant(require_noexcept), self,
                      std::meta::reflect_constant(check_ret)};
-    args.append_range(parameters_of(sig));
+    append(args, parameters_of(sig));
 
     return extract<bool>(substitute(^^set_satisfies, args));
 }
@@ -1519,7 +1526,7 @@ consteval bool member_satisfies_with(std::meta::info type, const member_info& in
 consteval std::meta::info strict_impl_set(std::meta::info impl, const member_info& info,
                                           std::meta::info self, std::meta::info sig) {
     std::vector expected{self};
-    expected.append_range(parameters_of(sig));
+    append(expected, parameters_of(sig));
 
     for (const auto member : impl_overloads_named(impl, impl_member_info(info))) {
         if (!is_function(member) || is_deleted(member)) {
@@ -1624,7 +1631,7 @@ consteval std::optional<std::string_view> unsupported_reason(std::meta::info tra
     // Static data members are reflected as variables.
     const bool is_data_member = is_nonstatic_data_member(member) || is_variable(member);
     if (is_data_member) {
-        if (!contains(setting_types, remove_cv(type_of(member)))) {
+        if (!is_setting_type(remove_cv(type_of(member)))) {
             return "data members other than rjk::options and rjk::lookup_rule are not allowed in "
                    "a trait definition";
         }
@@ -1677,7 +1684,7 @@ struct trait_issue {
 // The duck types in member's signature, e.g. a duck-covariant return type.
 consteval std::vector<std::meta::info> ducks_in_signature(std::meta::info member) {
     std::vector types{return_type_of(member)};
-    types.append_range(parameter_types_of(member));
+    append(types, parameter_types_of(member));
     std::vector<std::meta::info> ducks{};
     for (const auto type : types) {
         if (is_duck_or_ptr(decay(type))) {
@@ -1728,7 +1735,7 @@ consteval std::optional<trait_issue> find_trait_issue(std::meta::info trait,
             continue;
         }
         const auto type = remove_cv(type_of(member));
-        if (!contains(setting_types, type)) {
+        if (!is_setting_type(type)) {
             continue;
         }
         if (contains(declared_settings, type)) {
@@ -1836,7 +1843,7 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
     if (!using_like) {
         for (const auto base : bases_of(trait, ctx)) {
             const auto base_type = type_of(base);
-            ret.append_range(all_trait_members(is_const(trait) ? add_const(base_type) : base_type));
+            append(ret, all_trait_members(is_const(trait) ? add_const(base_type) : base_type));
         }
     }
 
@@ -2028,7 +2035,7 @@ consteval std::optional<std::string> member_mismatch(std::meta::info type, std::
 
 // Names the first trait member type doesn't satisfy and why, or is empty.
 consteval std::string why_not_message(std::meta::info type,
-                                      std::span<const std::meta::info> traits) {
+                                      const std::vector<std::meta::info>& traits) {
     for (const auto trait : traits) {
         for (const auto member : all_trait_members(trait)) {
             if (const auto reason = member_mismatch(type, trait, member)) {
@@ -2061,8 +2068,7 @@ constexpr std::string_view why_not = [] consteval -> std::string_view {
     if (!(detail::report_trait_issue<Traits>() && ...)) {
         return {};
     }
-    constexpr static std::array<std::meta::info, sizeof...(Traits)> traits{^^Traits...};
-    return std::define_static_string(detail::why_not_message(decay(^^T), traits));
+    return std::define_static_string(detail::why_not_message(decay(^^T), {^^Traits...}));
 }();
 
 } // namespace rjk
@@ -3476,7 +3482,7 @@ protected:
 
 consteval std::meta::info make_duck_base(std::meta::info derived) {
     std::vector args{derived};
-    args.append_range(sorted(template_arguments_of(derived)));
+    append(args, sorted(template_arguments_of(derived)));
     return substitute(^^duck_base, args);
 }
 

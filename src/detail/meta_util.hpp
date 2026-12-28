@@ -4,7 +4,6 @@
 #include <array>
 #include <concepts>
 #include <meta>
-#include <span>
 #include <vector>
 
 namespace rjk::detail {
@@ -14,6 +13,14 @@ struct overload_set : Callables... {
     using Callables::operator()...;
 };
 
+// Pushes back one at a time: append_range and converting a vector to a span
+// both cost far more to compile.
+consteval void append(std::vector<std::meta::info>& to, const std::vector<std::meta::info>& from) {
+    for (const auto info : from) {
+        to.push_back(info);
+    }
+}
+
 // Searches the given type using search_func, and also all of the bases of that
 // type.
 consteval std::vector<std::meta::info> recursive_search(std::meta::info type, auto search_func,
@@ -21,7 +28,7 @@ consteval std::vector<std::meta::info> recursive_search(std::meta::info type, au
                                                         auto... search_args) {
     auto result = search_func(type, search_args...);
     for (const auto base : bases_of(type, ctx)) {
-        result.append_range(recursive_search(type_of(base), search_func, ctx, search_args...));
+        append(result, recursive_search(type_of(base), search_func, ctx, search_args...));
     }
     return result;
 }
@@ -59,7 +66,7 @@ consteval std::vector<std::meta::info> parameter_types_of(std::meta::info functi
     return types;
 }
 
-consteval bool contains(std::span<const std::meta::info> infos, std::meta::info info) {
+consteval bool contains(const std::vector<std::meta::info>& infos, std::meta::info info) {
     for (const auto i : infos) {
         if (i == info) {
             return true;

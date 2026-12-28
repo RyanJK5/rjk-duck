@@ -31,18 +31,17 @@ concept function_signature = std::is_function_v<T>;
 
 using enum std::meta::operators;
 
-template <typename E, bool Enumerable = std::meta::is_enumerable_type(^^E)>
+template <typename E>
     requires std::is_enum_v<E>
-constexpr std::string_view enum_to_string(E value) {
-    if constexpr (Enumerable) {
-        template for (constexpr auto e : std::define_static_array(std::meta::enumerators_of(^^E))) {
-            if (value == [:e:]) {
-                return std::meta::identifier_of(e);
+consteval std::string_view enum_to_string(E value) {
+    if (is_enumerable_type(^^E)) {
+        for (const auto e : enumerators_of(^^E)) {
+            if (extract<E>(e) == value) {
+                return identifier_of(e);
             }
         }
-    } else {
-        return "<unnamed>";
     }
+    return "<unnamed>";
 }
 } // namespace detail
 

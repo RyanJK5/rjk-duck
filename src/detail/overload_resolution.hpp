@@ -3,7 +3,6 @@
 
 #include <concepts>
 #include <meta>
-#include <span>
 #include <vector>
 
 #include "detail/fixed_string.hpp"
@@ -87,7 +86,7 @@ consteval std::meta::info self_type_for(std::meta::info member, std::meta::info 
 consteval std::vector<std::meta::info>
 candidate_parameters(std::meta::info member, std::meta::info type, const member_info& info) {
     std::vector signature{self_type_for(member, type)};
-    signature.append_range(arg_types_for(member, info));
+    append(signature, arg_types_for(member, info));
     return signature;
 }
 
@@ -232,36 +231,36 @@ consteval std::meta::info probe_for(std::size_t index, std::meta::info member, s
         return substitute(^^template_probe, {tag, std::meta::reflect_constant(member)});
     }
     std::vector targs{tag};
-    targs.append_range(candidate_parameters(member, type, info));
+    append(targs, candidate_parameters(member, type, info));
     return substitute(^^overload_probe, targs);
 }
 
 consteval std::meta::info call_for(std::meta::info member, std::meta::info ref_type,
-                                   std::span<const std::meta::info> args) {
+                                   const std::vector<std::meta::info>& args) {
     if (is_function(member) && is_deleted(member)) {
         std::vector targs{ref_type};
-        targs.append_range(args);
+        append(targs, args);
         return substitute(^^deleted_call, targs);
     }
 
     std::vector targs{std::meta::reflect_constant(member), ref_type};
-    targs.append_range(args);
+    append(targs, args);
     return substitute(is_function_template(member) ? ^^member_template_call : ^^member_call, targs);
 }
 
 // Which of `probes` a call with the trait's object and arguments picks: their
 // index, or no_overload. Builds the probe set and evaluates probe_call_winner.
-consteval std::size_t winning_overload(std::span<const std::meta::info> probes,
+consteval std::size_t winning_overload(const std::vector<std::meta::info>& probes,
                                        std::meta::info ref_type,
-                                       std::span<const std::meta::info> args) {
+                                       const std::vector<std::meta::info>& args) {
     std::vector targs{substitute(^^overload_set, probes), ref_type};
-    targs.append_range(args);
+    append(targs, args);
     return extract<std::size_t>(substitute(^^probe_call_winner, targs));
 }
 
 consteval std::meta::info choose_set(std::meta::info type, const member_info& info,
                                      std::meta::info ref_type,
-                                     std::span<const std::meta::info> args) {
+                                     const std::vector<std::meta::info>& args) {
     const auto overloads = overloads_named(type, info);
 
     std::vector<std::meta::info> probes;
@@ -307,15 +306,15 @@ consteval std::optional<std::meta::info> impl_probe_for(std::size_t index, std::
         return std::nullopt;
     }
     std::vector targs{tag};
-    targs.append_range(params);
+    append(targs, params);
     return substitute(^^overload_probe, targs);
 }
 
 // The call through an impl member, given the duck's object type.
 consteval std::meta::info impl_call_for(std::meta::info member, std::meta::info self,
-                                        std::span<const std::meta::info> args) {
+                                        const std::vector<std::meta::info>& args) {
     std::vector targs{self};
-    targs.append_range(args);
+    append(targs, args);
     if (is_function(member) && is_deleted(member)) {
         return substitute(^^deleted_call, targs);
     }
@@ -326,7 +325,7 @@ consteval std::meta::info impl_call_for(std::meta::info member, std::meta::info 
 // Like choose_set, for the members of an impl specialization.
 consteval std::meta::info choose_impl_set(std::meta::info impl, const member_info& info,
                                           std::meta::info self,
-                                          std::span<const std::meta::info> args) {
+                                          const std::vector<std::meta::info>& args) {
     std::vector<std::meta::info> overloads;
     std::vector<std::meta::info> probes;
     for (const auto member : impl_overloads_named(impl, impl_member_info(info))) {

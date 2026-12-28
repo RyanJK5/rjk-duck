@@ -204,7 +204,7 @@ protected:
 
 consteval std::meta::info make_duck_base(std::meta::info derived) {
     std::vector args{derived};
-    args.append_range(sorted(template_arguments_of(derived)));
+    append(args, sorted(template_arguments_of(derived)));
     return substitute(^^duck_base, args);
 }
 
