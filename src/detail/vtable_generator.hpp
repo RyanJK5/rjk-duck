@@ -151,8 +151,8 @@ struct vtable_generator {
                                                         std::string_view name,
                                                         std::meta::info erased = ^^void) {
         const auto erased_ptr_type = add_pointer(is_const(member) ? add_const(erased) : erased);
-        const auto sig = remove_fn_qualifiers(type_of(member));
-        const auto ptr_type = add_pointer(prepend_arg(erased_ptr_type, sig));
+        // prepend_arg drops the member's qualifiers and noexcept.
+        const auto ptr_type = add_pointer(prepend_arg(erased_ptr_type, type_of(member)));
         return data_member_spec(ptr_type, {.name = name});
     }
 

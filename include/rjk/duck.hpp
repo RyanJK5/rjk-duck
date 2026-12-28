@@ -201,18 +201,9 @@ concept evaluate = Func(^^T);
 template <typename Ret, typename... Args>
 using make_func_t = Ret(Args...);
 
-template <std::meta::info Ret, std::meta::info... Args>
-// clang-format off
-using make_func_meta = make_func_t<typename [:Ret:], typename [:Args:]...>;
-// clang-format on
-
 // Creates a function type from its return type followed by its parameter types.
 consteval std::meta::info make_func(const std::vector<std::meta::info>& ret_and_args) {
-    std::vector<std::meta::info> template_args{};
-    for (const auto arg : ret_and_args) {
-        template_args.push_back(reflect_constant(arg));
-    }
-    return dealias(substitute(^^make_func_meta, template_args));
+    return dealias(substitute(^^make_func_t, ret_and_args));
 }
 
 // Creates a function type with the given argument as the first.
@@ -2570,8 +2561,8 @@ struct vtable_generator {
                                                         std::string_view name,
                                                         std::meta::info erased = ^^void) {
         const auto erased_ptr_type = add_pointer(is_const(member) ? add_const(erased) : erased);
-        const auto sig = remove_fn_qualifiers(type_of(member));
-        const auto ptr_type = add_pointer(prepend_arg(erased_ptr_type, sig));
+        // prepend_arg drops the member's qualifiers and noexcept.
+        const auto ptr_type = add_pointer(prepend_arg(erased_ptr_type, type_of(member)));
         return data_member_spec(ptr_type, {.name = name});
     }
 
