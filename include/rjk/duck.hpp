@@ -457,7 +457,7 @@ struct remove_fn_qualifiers_trait<Ret(Args...) const> {
 };
 
 template <typename Ret, typename... Args>
-struct remove_fn_qualifiers_trait<Ret(Args...)&> {
+struct remove_fn_qualifiers_trait<Ret(Args...) &> {
     using type = Ret(Args...);
 };
 
@@ -1258,7 +1258,7 @@ consteval static bool is_duck_type(std::meta::info type) {
     if (!has_template_arguments(type)) {
         return false;
     }
-    if (template_of(type) != ^^duck && template_of(type) != ^^duck_view) {
+    if (template_of(type) != ^^duck&& template_of(type) != ^^duck_view) {
         return false;
     }
     return true;
@@ -4063,16 +4063,16 @@ constexpr const std::type_info& typeid_of(const Duck& d) noexcept {
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr auto* get_if(Duck* self) noexcept = delete("get_if requires rjk::rtti");
+constexpr auto* get_if(Duck* self) noexcept = delete ("get_if requires rjk::rtti");
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr decltype(auto) get(Duck&& self) = delete("get requires rjk::rtti");
+constexpr decltype(auto) get(Duck&& self) = delete ("get requires rjk::rtti");
 
 template <detail::duck_type Duck>
     requires(!detail::has_rtti(^^Duck))
 constexpr const std::type_info&
-typeid_of(const Duck& d) noexcept = delete("typeid_of requires rjk::rtti");
+typeid_of(const Duck& d) noexcept = delete ("typeid_of requires rjk::rtti");
 
 } // namespace rjk
 #endif
@@ -4991,17 +4991,18 @@ public:
         requires(!detail::duck_type<T> && satisfies<T, Traits...> && !all_const &&
                  std::is_const_v<std::remove_reference_t<T>>)
     constexpr duck_view(T&& obj) =
-        delete("Cannot pass const object to duck_view with mutable traits");
+        delete ("Cannot pass const object to duck_view with mutable traits");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_function_v<std::remove_pointer_t<std::decay_t<T>>>)
-    constexpr duck_view(T&& obj) = delete("Cannot pass function pointer or reference to duck_view");
+    constexpr duck_view(T&& obj) =
+        delete ("Cannot pass function pointer or reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_array_v<std::remove_cvref_t<T>>)
-    constexpr duck_view(T&& obj) = delete("Cannot pass array reference to duck_view");
+    constexpr duck_view(T&& obj) = delete ("Cannot pass array reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&

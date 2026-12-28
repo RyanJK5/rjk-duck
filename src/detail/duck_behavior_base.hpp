@@ -139,16 +139,16 @@ constexpr const std::type_info& typeid_of(const Duck& d) noexcept {
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr auto* get_if(Duck* self) noexcept = delete("get_if requires rjk::rtti");
+constexpr auto* get_if(Duck* self) noexcept = delete ("get_if requires rjk::rtti");
 
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (!detail::has_rtti(^^Duck))
-constexpr decltype(auto) get(Duck&& self) = delete("get requires rjk::rtti");
+constexpr decltype(auto) get(Duck&& self) = delete ("get requires rjk::rtti");
 
 template <detail::duck_type Duck>
     requires(!detail::has_rtti(^^Duck))
 constexpr const std::type_info&
-typeid_of(const Duck& d) noexcept = delete("typeid_of requires rjk::rtti");
+typeid_of(const Duck& d) noexcept = delete ("typeid_of requires rjk::rtti");
 
 } // namespace rjk
 #endif

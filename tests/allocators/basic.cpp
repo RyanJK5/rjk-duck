@@ -67,7 +67,7 @@ struct ExactNoexceptAlloc {
     void deallocate(T* p, std::size_t n) noexcept { std::allocator<T>{}.deallocate(p, n); }
 
     template <typename U, typename... Args>
-    void construct(U* p, Args&&... args) noexcept(noexcept(::new(static_cast<void*>(p))
+    void construct(U* p, Args&&... args) noexcept(noexcept(::new (static_cast<void*>(p))
                                                                U(std::forward<Args>(args)...))) {
         ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
     }

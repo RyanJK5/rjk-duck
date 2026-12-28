@@ -23,17 +23,18 @@ public:
         requires(!detail::duck_type<T> && satisfies<T, Traits...> && !all_const &&
                  std::is_const_v<std::remove_reference_t<T>>)
     constexpr duck_view(T&& obj) =
-        delete("Cannot pass const object to duck_view with mutable traits");
+        delete ("Cannot pass const object to duck_view with mutable traits");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_function_v<std::remove_pointer_t<std::decay_t<T>>>)
-    constexpr duck_view(T&& obj) = delete("Cannot pass function pointer or reference to duck_view");
+    constexpr duck_view(T&& obj) =
+        delete ("Cannot pass function pointer or reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
                  std::is_array_v<std::remove_cvref_t<T>>)
-    constexpr duck_view(T&& obj) = delete("Cannot pass array reference to duck_view");
+    constexpr duck_view(T&& obj) = delete ("Cannot pass array reference to duck_view");
 
     template <typename T>
         requires(!detail::duck_type<T> && satisfies<T, Traits...> &&
