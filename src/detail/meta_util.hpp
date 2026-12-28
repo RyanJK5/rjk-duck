@@ -13,6 +13,19 @@ struct overload_set : Callables... {
     using Callables::operator()...;
 };
 
+// define_static_array and define_static_string, called with template arguments
+// to depend on. GCC instantiates them as soon as it sees a call that doesn't
+// depend on a template parameter, even in a template, so every TU paid for them.
+template <typename... Dependent, typename R>
+consteval auto static_array(R&& range) {
+    return std::define_static_array(std::forward<R>(range));
+}
+
+template <typename... Dependent, typename R>
+consteval auto static_string(R&& range) {
+    return std::define_static_string(std::forward<R>(range));
+}
+
 // Pushes back one at a time: append_range and converting a vector to a span
 // both cost far more to compile.
 consteval void append(std::vector<std::meta::info>& to, const std::vector<std::meta::info>& from) {

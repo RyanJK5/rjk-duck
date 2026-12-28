@@ -124,7 +124,8 @@ template <typename... Traits>
 struct vtable_generator {
     constexpr static auto ctx = std::meta::access_context::unprivileged();
 
-    constexpr static auto traits = define_static_array(std::vector<std::meta::info>{^^Traits...});
+    constexpr static auto traits =
+        static_array<Traits...>(std::vector<std::meta::info>{^^Traits...});
 
     constexpr static auto can_copy = (has_copy_constructor(members_for<Traits>) || ...);
     constexpr static auto is_mutable = (!std::is_const_v<Traits> || ...);

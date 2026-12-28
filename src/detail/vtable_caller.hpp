@@ -50,7 +50,7 @@ private:
     }
 
     constexpr static auto inlined_funcs =
-        define_static_array(nonstatic_data_members_of(^^inlined_functions, ctx));
+        static_array<VtableGenerator>(nonstatic_data_members_of(^^inlined_functions, ctx));
 
     consteval static std::optional<std::meta::info> inlined_function(slot_id slot) {
         const auto name = index_to_slot_name(slot.trait_index, slot.member_index);

@@ -514,7 +514,7 @@ template <typename Trait>
 constexpr inline std::optional<static_trait_issue> trait_issue_for =
     [] consteval -> std::optional<static_trait_issue> {
     if (const auto issue = find_trait_issue(^^Trait)) {
-        return static_trait_issue{std::define_static_string(issue->message), issue->from};
+        return static_trait_issue{static_string<Trait>(issue->message), issue->from};
     }
     return std::nullopt;
 }();
@@ -585,7 +585,7 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
 }
 
 template <typename Trait>
-constexpr inline auto members_for = define_static_array(all_trait_members(^^Trait));
+constexpr inline auto members_for = static_array<Trait>(all_trait_members(^^Trait));
 
 consteval bool matches_operator(std::meta::info type, std::meta::info op_member) {
     const auto member_op = operator_of(op_member);
@@ -802,7 +802,7 @@ constexpr std::string_view why_not = [] consteval -> std::string_view {
     if (!(detail::report_trait_issue<Traits>() && ...)) {
         return {};
     }
-    return std::define_static_string(detail::why_not_message(decay(^^T), {^^Traits...}));
+    return detail::static_string<T>(detail::why_not_message(decay(^^T), {^^Traits...}));
 }();
 
 } // namespace rjk

@@ -116,8 +116,8 @@ constexpr auto* get_if(Duck* self) noexcept {
 template <typename T, typename Duck>
     requires detail::valid_duck_and_type<T, Duck> && (detail::has_rtti(^^Duck))
 constexpr decltype(auto) get(Duck&& self) {
-    constexpr static auto error_str =
-        define_static_string(std::string{"duck does not hold '"} + display_string_of(^^T) + "'");
+    constexpr static auto error_str = detail::static_string<T>(std::string{"duck does not hold '"} +
+                                                               display_string_of(^^T) + "'");
     // Only used by an assert without exceptions.
     using held_type [[maybe_unused]] = std::remove_const_t<T>;
 #ifdef __cpp_exceptions
