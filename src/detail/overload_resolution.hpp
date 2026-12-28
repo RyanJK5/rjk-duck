@@ -1,6 +1,7 @@
 #ifndef RJK_OVERLOAD_RESOLUTION_HPP
 #define RJK_OVERLOAD_RESOLUTION_HPP
 
+#include <array>
 #include <concepts>
 #include <meta>
 #include <span>
@@ -265,9 +266,9 @@ consteval std::size_t winning_overload(std::span<const std::meta::info> probes,
     return extract<std::size_t>(substitute(^^probe_call_winner, targs));
 }
 
-consteval std::meta::info choose_set(std::meta::info type, const member_info& info,
-                                     std::meta::info ref_type,
-                                     std::span<const std::meta::info> args) {
+consteval std::meta::info find_set(std::meta::info type, const member_info& info,
+                                   std::meta::info ref_type,
+                                   std::span<const std::meta::info> args) {
     const auto overloads = overloads_named(type, info);
 
     std::vector<std::meta::info> probes;
@@ -280,6 +281,24 @@ consteval std::meta::info choose_set(std::meta::info type, const member_info& in
         return ^^overload_set<>;
     }
     return call_for(overloads[index], ref_type, args);
+}
+
+template <std::meta::info Type, member_info Info, std::meta::info RefType, std::meta::info... Args>
+constexpr inline std::meta::info chosen_set =
+    find_set(Type, Info, RefType, std::array<std::meta::info, sizeof...(Args)>{Args...});
+
+// The set of type's members named by info that a call with ref_type and args
+// uses. Both checking a trait member and making its slot need it, so it's
+// found once.
+consteval std::meta::info choose_set(std::meta::info type, const member_info& info,
+                                     std::meta::info ref_type,
+                                     std::span<const std::meta::info> args) {
+    std::vector targs{std::meta::reflect_constant(type), std::meta::reflect_constant(info),
+                      std::meta::reflect_constant(ref_type)};
+    for (const auto arg : args) {
+        targs.push_back(std::meta::reflect_constant(arg));
+    }
+    return extract<std::meta::info>(substitute(^^chosen_set, targs));
 }
 
 // An impl function's parameters are the object followed by the trait's
