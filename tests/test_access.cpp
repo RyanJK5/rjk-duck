@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace access_test {
 
 // ============================================================
 // Shared trait and concrete types
@@ -321,5 +321,5 @@ TEST(DuckQualifiers, UnqualifiedTrait) {
     EXPECT_EQ(std::move(d).foo(), 5);
 }
 
-} // namespace
+} // namespace access_test
 } // namespace rjk_test

@@ -6,7 +6,7 @@
 #include "rjk/duck.hpp"
 
 namespace rjk_test {
-namespace {
+namespace subsumption_test {
 
 // ============================================================
 // Trait Definitions & Mock Objects
@@ -286,5 +286,5 @@ TEST(SubsumptionSuite, PermutationConversion) {
     EXPECT_EQ(3, duck2.getG());
 }
 
-} // namespace
+} // namespace subsumption_test
 } // namespace rjk_test

@@ -4,7 +4,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace no_rtti_test {
 
 struct Named {
     auto name() const -> int;
@@ -32,5 +32,5 @@ TEST(NoRtti, DucksWork) {
     EXPECT_EQ(d.name(), 1);
 }
 
-} // namespace
+} // namespace no_rtti_test
 } // namespace rjk_test

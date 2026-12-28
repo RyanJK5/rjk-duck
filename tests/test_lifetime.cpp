@@ -6,7 +6,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace lifetime_test {
 
 // ============================================================
 // Instance-counting types
@@ -535,5 +535,5 @@ TEST(DuckLifetime, CallingMemberFunctionThroughViewOfValuelessDuckAsserts) {
 }
 #endif
 
-} // namespace
+} // namespace lifetime_test
 } // namespace rjk_test

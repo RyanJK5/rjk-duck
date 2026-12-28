@@ -5,7 +5,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace no_exceptions_test {
 
 struct Fooable {
     auto foo() const -> int;
@@ -30,5 +30,5 @@ TEST(NoExceptions, DucksWork) {
     EXPECT_EQ(d.foo(), 1);
 }
 
-} // namespace
+} // namespace no_exceptions_test
 } // namespace rjk_test

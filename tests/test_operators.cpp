@@ -4,7 +4,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace operators_test {
 
 // ============================================================================
 // op_plus
@@ -680,5 +680,5 @@ static_assert(rjk::satisfies<MemberMinus, LeftMinus>);
 static_assert(!rjk::satisfies<MemberMinus, RightMinus>);
 static_assert(rjk::satisfies<int, RightMinus>);
 
-} // namespace
+} // namespace operators_test
 } // namespace rjk_test

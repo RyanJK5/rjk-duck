@@ -6,7 +6,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace copy_move_test {
 
 struct Named : rjk::rtti {
     auto name() const -> std::string_view;
@@ -299,5 +299,5 @@ TEST(DuckSwap, SwapHeapWithSBO) {
     EXPECT_EQ(y.name(), "heavy");
 }
 
-} // namespace
+} // namespace copy_move_test
 } // namespace rjk_test

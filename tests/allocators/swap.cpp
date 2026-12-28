@@ -2,7 +2,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace alloc_swap_test {
 
 TEST(DuckAllocatorSwap, SwapHeapEqualAllocs) {
     AllocCounter counter{};
@@ -169,5 +169,5 @@ TEST(DuckAllocatorSwap, SwapUnequalNonPocsHeapAsserts) {
 }
 #endif
 
-} // namespace
+} // namespace alloc_swap_test
 } // namespace rjk_test

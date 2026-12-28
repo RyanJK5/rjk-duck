@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace alloc_valueless_test {
 
 TEST(DuckAllocatorValueless, MoveAssignFromValuelessSource) {
     AllocCounter counterA{};
@@ -73,5 +73,5 @@ TEST(DuckAllocatorValueless, CopyAssignIntoValuelessDestination) {
     EXPECT_EQ(a.to_string(), "BigWidget(408)"); // a is untouched by a copy
 }
 
-} // namespace
+} // namespace alloc_valueless_test
 } // namespace rjk_test

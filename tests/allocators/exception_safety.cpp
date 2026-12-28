@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace alloc_exception_safety_test {
 
 struct AllocatorThrowException : std::bad_alloc {
     const char* what() const noexcept override {
@@ -157,5 +157,5 @@ constexpr int construct_without_throwing() {
 }
 static_assert(construct_without_throwing() == 4);
 
-} // namespace
+} // namespace alloc_exception_safety_test
 } // namespace rjk_test

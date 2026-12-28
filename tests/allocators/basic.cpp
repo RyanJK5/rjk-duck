@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace rjk_test {
-namespace {
+namespace alloc_basic_test {
 
 // An allocator whose construct and destroy can be observed.
 template <typename T>
@@ -288,5 +288,5 @@ TEST(DuckAllocator, GetAllocatorPocma) {
     EXPECT_NE(rjk::get_allocator(b), allocB);
 }
 
-} // namespace
+} // namespace alloc_basic_test
 } // namespace rjk_test

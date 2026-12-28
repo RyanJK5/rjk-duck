@@ -3,7 +3,7 @@
 #include "rjk/duck.hpp"
 
 namespace rjk_test {
-namespace {
+namespace like_test {
 
 class MyInterface {
 public:
@@ -189,5 +189,5 @@ TEST(LikeTrait, SkipsMembersThatCantBeErased) {
     EXPECT_EQ(d.get(), 1);
 }
 
-} // namespace
+} // namespace like_test
 } // namespace rjk_test

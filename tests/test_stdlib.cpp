@@ -8,7 +8,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace stdlib_test {
 // Type-erased container: anything with size() and clear()
 struct Sizeable {
     std::size_t size() const;
@@ -134,5 +134,5 @@ TEST(StdlibScenarios, MoveOnlyStdlibWrapper) {
     EXPECT_TRUE(y.empty());
 }
 
-} // namespace
+} // namespace stdlib_test
 } // namespace rjk_test

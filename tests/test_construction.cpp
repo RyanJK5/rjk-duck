@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace construction_test {
 
 // Shared trait and concrete types
 
@@ -108,5 +108,5 @@ TEST(DuckAssignment, RepeatedAssignmentSwapsBackAndForth) {
 struct NotLabeled {};
 static_assert(!rjk::satisfies<NotLabeled, Labeled>);
 
-} // namespace
+} // namespace construction_test
 } // namespace rjk_test

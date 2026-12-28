@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 namespace rjk_test {
-namespace {
+namespace alloc_extended_constructor_test {
 
 TEST(AllocConstructor, CopyConstructorUnequal) {
     AllocCounter counterSrc{};
@@ -108,5 +108,5 @@ TEST(AllocConstructor, MoveConstructorAlwaysEqualDifferingCounters) {
     EXPECT_EQ(counterDst.allocs, 0);
 }
 
-} // namespace
+} // namespace alloc_extended_constructor_test
 } // namespace rjk_test

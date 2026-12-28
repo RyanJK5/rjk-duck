@@ -7,7 +7,7 @@
 #include "rjk/duck.hpp"
 
 namespace rjk_test {
-namespace {
+namespace duck_view_test {
 struct Foo {
     int data;
 };
@@ -639,5 +639,5 @@ TEST(DuckViewTest, EmptyDuckAccessors) {
 #endif
 }
 
-} // namespace
+} // namespace duck_view_test
 } // namespace rjk_test
