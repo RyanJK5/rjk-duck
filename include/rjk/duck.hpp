@@ -4363,6 +4363,89 @@ constexpr void heap_destroy(Alloc& alloc, T* obj) {
     traits::deallocate(alloc, obj, 1);
 }
 
+// How a T is kept in a Storage: built in its buffer if FitsBuffer, otherwise
+// on the heap. These only depend on T, Storage and Allocator, so the tables of
+// a duck, its traits and their const versions share one copy of each.
+template <typename T, typename Storage, typename Allocator, bool FitsBuffer>
+struct storage_functions {
+    using traits = std::allocator_traits<Allocator>;
+    using rebound_t = traits::template rebind_alloc<T>;
+    using rebound_traits = traits::template rebind_traits<T>;
+
+    // Destroying a buffered T does nothing when it's trivially destructible
+    // and the allocator doesn't destroy objects itself.
+    constexpr static bool destroy_is_noop =
+        std::is_trivially_destructible_v<T> &&
+        !requires(rebound_t& alloc, T* obj) { alloc.destroy(obj); };
+
+    // Builds a T in dest through the allocator, which also allocates it
+    // unless it's buffered.
+    template <typename... Args>
+    constexpr static void create(const Allocator& alloc, Storage& dest, Args&&... args) {
+        rebound_t rebound{alloc};
+        if !consteval {
+            if constexpr (FitsBuffer) {
+                rebound_traits::construct(rebound, reinterpret_cast<T*>(dest.start_buffer()),
+                                          std::forward<Args>(args)...);
+                return;
+            }
+        }
+
+        dest.ptr = heap_construct<T>(rebound, std::forward<Args>(args)...);
+    }
+
+    constexpr static void destroy(Storage& storage, const Allocator& alloc) noexcept {
+        if !consteval {
+            if constexpr (FitsBuffer) {
+                if constexpr (!destroy_is_noop) {
+                    rebound_t rebound{alloc};
+                    rebound_traits::destroy(
+                        rebound, std::launder(reinterpret_cast<T*>(storage.buffer.data())));
+                }
+                storage.ptr = nullptr;
+                return;
+            }
+        }
+
+        rebound_t rebound{alloc};
+        heap_destroy(rebound, static_cast<T*>(storage.ptr));
+        storage.ptr = nullptr;
+    }
+
+    constexpr static void relocate(Storage& src, Storage& dest, const Allocator& alloc) noexcept {
+        if !consteval {
+            if constexpr (FitsBuffer) {
+                rebound_t rebound{alloc};
+                T* obj = std::launder(reinterpret_cast<T*>(src.buffer.data()));
+                rebound_traits::construct(rebound, reinterpret_cast<T*>(dest.start_buffer()),
+                                          std::move(*obj));
+                if constexpr (!destroy_is_noop) {
+                    rebound_traits::destroy(rebound, obj);
+                }
+                src.ptr = nullptr;
+                return;
+            }
+        }
+
+        dest.ptr = src.ptr;
+        src.ptr = nullptr;
+    }
+
+    // Whether moving a T into a storage can't throw, as in erased_object::nothrow_create.
+    constexpr static bool nothrow_move = FitsBuffer &&
+                                         is_nothrow_allocator_constructible<rebound_t, T, T> &&
+                                         noexcept(std::declval<rebound_t&>().allocate(1uz));
+
+    constexpr static void move(void* src, Storage& dest,
+                               const Allocator& alloc) noexcept(nothrow_move) {
+        create(alloc, dest, std::move(*std::launder(static_cast<T*>(src))));
+    }
+
+    constexpr static void copy(const void* src, Storage& dest, const Allocator& alloc) {
+        create(alloc, dest, *std::launder(static_cast<const T*>(src)));
+    }
+};
+
 template <typename DuckVtableGenerator>
 class erased_object {
 private:
@@ -4611,21 +4694,14 @@ private:
         return static_cast<address_t>(storage.ptr);
     }
 
+    template <typename T>
+    using functions_for = storage_functions<T, storage_type, allocator_type, fits_sbo<T>>;
+
     // Builds a T in dest through the allocator, which also allocates it
     // unless it's buffered.
     template <typename T, typename... Args>
     constexpr static void create(const allocator_type& alloc, storage_type& dest, Args&&... args) {
-        typename traits::template rebind_alloc<T> rebound{alloc};
-        if !consteval {
-            if constexpr (fits_sbo<T>) {
-                traits::template rebind_traits<T>::construct(
-                    rebound, reinterpret_cast<T*>(dest.start_buffer()),
-                    std::forward<Args>(args)...);
-                return;
-            }
-        }
-
-        dest.ptr = heap_construct<T>(rebound, std::forward<Args>(args)...);
+        functions_for<T>::create(alloc, dest, std::forward<Args>(args)...);
     }
 
     // Takes other's object, which m_caller describes, leaving other empty.
@@ -4669,67 +4745,16 @@ private:
 template <typename... Traits>
 template <typename T>
 consteval void vtable_generator<Traits...>::set_storage_functions(owning_table& static_vtable) {
+    using functions = erased_object<vtable_generator>::template functions_for<T>;
 
-    using object_t = erased_object<vtable_generator>;
-    using allocator = object_t::allocator_type;
-    using rebound_t = object_t::traits::template rebind_alloc<T>;
-    using rebound_traits = object_t::traits::template rebind_traits<T>;
-
-    constexpr static bool fits_sbo = object_t::template fits_sbo<T>;
-    // Destroying a buffered T does nothing when it's trivially destructible
-    // and the allocator doesn't destroy objects itself.
-    constexpr static bool destroy_is_noop =
-        std::is_trivially_destructible_v<T> &&
-        !requires(rebound_t& alloc, T* obj) { alloc.destroy(obj); };
-    static_vtable.kind = fits_sbo ? storage_kind::buffered : storage_kind::heap;
-
-    static_vtable.destroy = [](storage_type& storage, const allocator& alloc) noexcept {
-        if !consteval {
-            if constexpr (fits_sbo) {
-                if constexpr (!destroy_is_noop) {
-                    rebound_t rebound{alloc};
-                    rebound_traits::destroy(
-                        rebound, std::launder(reinterpret_cast<T*>(storage.buffer.data())));
-                }
-                storage.ptr = nullptr;
-                return;
-            }
-        }
-
-        rebound_t rebound{alloc};
-        heap_destroy(rebound, static_cast<T*>(storage.ptr));
-        storage.ptr = nullptr;
-    };
-
-    static_vtable.relocate = [](storage_type& src, storage_type& dest,
-                                const allocator& alloc) noexcept {
-        if !consteval {
-            if constexpr (fits_sbo) {
-                rebound_t rebound{alloc};
-                T* obj = std::launder(reinterpret_cast<T*>(src.buffer.data()));
-                rebound_traits::construct(rebound, reinterpret_cast<T*>(dest.start_buffer()),
-                                          std::move(*obj));
-                if constexpr (!destroy_is_noop) {
-                    rebound_traits::destroy(rebound, obj);
-                }
-                src.ptr = nullptr;
-                return;
-            }
-        }
-
-        dest.ptr = src.ptr;
-        src.ptr = nullptr;
-    };
-
-    static_vtable.move = [](void* src, storage_type& dest, const allocator& alloc) noexcept(
-                             object_t::template nothrow_create<T, T>) {
-        object_t::template create<T>(alloc, dest, std::move(*std::launder(static_cast<T*>(src))));
-    };
-
+    static_vtable.kind = erased_object<vtable_generator>::template fits_sbo<T>
+                             ? storage_kind::buffered
+                             : storage_kind::heap;
+    static_vtable.destroy = &functions::destroy;
+    static_vtable.relocate = &functions::relocate;
+    static_vtable.move = &functions::move;
     if constexpr (can_copy) {
-        static_vtable.copy = [](const void* src, storage_type& dest, const allocator& alloc) {
-            object_t::template create<T>(alloc, dest, *std::launder(static_cast<const T*>(src)));
-        };
+        static_vtable.copy = &functions::copy;
     }
 }
 
