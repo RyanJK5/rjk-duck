@@ -1,7 +1,7 @@
 #ifndef RJK_DUCK_BEHAVIOR_BASE_HPP
 #define RJK_DUCK_BEHAVIOR_BASE_HPP
 
-#include "detail/duck_base.hpp"
+#include "detail/canonical_traits.hpp"
 
 #include <cassert>
 #include <stdexcept>
@@ -22,11 +22,8 @@ namespace detail {
 // such as operator overloading and user-defined vtable functions. Both duck
 // and duck_view inherit from this class to avoid code duplication.
 template <typename Derived>
-class duck_behavior_base : protected make_duck_base_t<Derived>,
-                           public make_duck_base_t<Derived>::vtable_wrapper {
+class duck_behavior_base : public canonical_traits<Derived>::wrapper {
 private:
-    using duck_base_t = detail::make_duck_base_t<Derived>;
-
 // most operators are generated as friends via generate_operators.py,
 // since there is currently no way to easily reflect between std::meta::operators
 // and the actual operator functions.

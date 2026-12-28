@@ -1,32 +1,17 @@
-#ifndef RJK_DUCK_BASE_HPP
-#define RJK_DUCK_BASE_HPP
+#ifndef RJK_WRAPPER_GENERATOR_HPP
+#define RJK_WRAPPER_GENERATOR_HPP
 
-#include <functional>
-#include <meta>
-#include <ranges>
-
-#include "duck_tags.hpp"
-#include "meta_util.hpp"
-#include "detail/vtable_generator.hpp"
-#include "detail/vtable_caller.hpp"
-#include "detail/vtable_fn_maker.hpp"
-#include "detail/subsumption_utils.hpp"
+#include "fixed_string.hpp"
+#include "vtable_generator.hpp"
+#include "subsumption_utils.hpp"
 
 namespace rjk::detail {
 
 template <typename Derived, typename... Traits>
-class duck_base {
-    // First, so it runs before any trait member is used. In satisfies, the
-    // error would only make the constraint fail.
-    consteval { (report_trait_issue<Traits>(), ...); }
-
+class wrapper_generator {
 public:
-protected:
     using vtable_gen_t = vtable_generator<Traits...>;
 
-    using util = subsumption_utils<Derived, Traits...>;
-
-protected:
     // Wraps a vtable_function with a name, so we can get myDuck.foo() syntax.
     template <fixed_string Identifier>
     struct vtable_function_wrapper;
@@ -48,22 +33,52 @@ protected:
     class vtable_function<Slot, Wrapper, Qualifiers, Ret(Args...) noexcept(Noexcept)> {
     public:
         constexpr Ret operator()(Args... args) noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::none);
+            requires(Qualifiers == fn_qualifiers::none)
+        {
+            auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) & noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::lvalue_ref);
+            requires(Qualifiers == fn_qualifiers::lvalue_ref)
+        {
+            auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) && noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::rvalue_ref);
+            requires(Qualifiers == fn_qualifiers::rvalue_ref)
+        {
+            auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) const noexcept(Noexcept)
-            requires(Qualifiers == fn_qualifiers::is_const);
+            requires(Qualifiers == fn_qualifiers::is_const)
+        {
+            const auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) const& noexcept(Noexcept)
-            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::lvalue_ref));
+            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::lvalue_ref))
+        {
+            const auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr Ret operator()(Args... args) const&& noexcept(Noexcept)
-            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::rvalue_ref));
+            requires(Qualifiers == (fn_qualifiers::is_const | fn_qualifiers::rvalue_ref))
+        {
+            const auto& duck = trace_to_duck();
+            return duck.get_callable().template call<Slot, Noexcept>(duck.dispatch_argument(),
+                                                                     std::forward<Args>(args)...);
+        }
 
         constexpr ~vtable_function() = default;
 
@@ -74,10 +89,23 @@ protected:
         constexpr vtable_function& operator=(const vtable_function&) noexcept = default;
         constexpr vtable_function& operator=(vtable_function&&) noexcept = default;
 
-        // These functions let us find the enclosing duck without having to
-        // store a pointer to it.
-        constexpr Derived& trace_to_duck() noexcept;
-        constexpr const Derived& trace_to_duck() const noexcept;
+        // trace_to_duck lets vtable_function access a duck instance
+        // without having to store a pointer to it. Each vtable_function
+        // is the only member of its respective vtable_function_wrapper
+        // class, which is standard layout. This makes the reinterpret_cast
+        // below well-defined. Then, since duck inherits from wrapper_generator,
+        // which inherits from each vtable_function_wrapper, the static_cast
+        // is also a well-defined downcast.
+
+        constexpr Derived& trace_to_duck() noexcept {
+            auto* wrapper = reinterpret_cast<Wrapper*>(this);
+            return *static_cast<Derived*>(wrapper);
+        }
+
+        constexpr const Derived& trace_to_duck() const noexcept {
+            const auto* wrapper = reinterpret_cast<const Wrapper*>(this);
+            return *static_cast<const Derived*>(wrapper);
+        }
 
         template <fixed_string Identifier>
         friend struct vtable_function_wrapper;
@@ -88,7 +116,6 @@ protected:
         friend struct overload_set;
     };
 
-protected:
     consteval static std::meta::info make_wrapper(std::meta::info member, slot_id slot) {
         const auto full_sig = type_of(member);
         const auto sig = remove_fn_qualifiers(full_sig);
@@ -163,7 +190,7 @@ protected:
 
     // This generates a unique vtable_function_wrapper for each overload set
     // in the tags.
-    consteval {
+    consteval static void create_all_wrappers() {
         for (const auto& name : group_by_name()) {
             const fixed_string fixed_str{name};
             const auto wrapper_type =
@@ -176,13 +203,15 @@ protected:
         }
     }
 
-    // vtable_wrapper inherits from all of the vtable_function_wrappers we just
+    consteval { create_all_wrappers(); }
+
+    // wrapper_generator inherits from all of the vtable_function_wrappers we just
     // defined. When duck inherits from this class, it will therefore pull in
     // all of the .foo() and .bar() methods directly.
     template <typename... VtableFuncs>
-    struct vtable_wrapper_impl : VtableFuncs... {};
+    struct wrapper_generator_impl : VtableFuncs... {};
 
-    consteval static auto create_vtable_wrapper_impl() {
+    consteval static auto create_wrapper_generator() {
         const auto names = group_by_name();
         std::vector<std::meta::info> bases{};
         for (const auto& name : names) {
@@ -191,22 +220,12 @@ protected:
                 substitute(^^vtable_function_wrapper, {std::meta::reflect_constant(fixed_str)}));
         }
 
-        return substitute(^^vtable_wrapper_impl, bases);
+        return substitute(^^wrapper_generator_impl, bases);
     }
 
-    using vtable_wrapper = [:create_vtable_wrapper_impl():];
+public:
+    using type = [:create_wrapper_generator():];
 };
-
-consteval std::meta::info make_duck_base(std::meta::info derived) {
-    auto traits = template_arguments_of(derived);
-
-    std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
-
-    return substitute(^^duck_base, std::views::concat(std::views::single(derived), traits));
-}
-
-template <typename Duck>
-using make_duck_base_t = [:make_duck_base(^^Duck):];
 
 } // namespace rjk::detail
 
