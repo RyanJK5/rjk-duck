@@ -49,6 +49,18 @@ struct storage_functions {
     using rebound_t = traits::template rebind_alloc<T>;
     using rebound_traits = traits::template rebind_traits<T>;
 
+    // Whether building a T from Args can't throw at runtime: it goes in the
+    // buffer, and the allocator constructs it without throwing.
+    template <typename... Args>
+    constexpr static bool nothrow_in_buffer =
+        FitsBuffer && is_nothrow_allocator_constructible<rebound_t, T, Args...>;
+
+    // Whether building a T from Args can't throw. During constant evaluation
+    // every object is allocated, so allocating mustn't throw either.
+    template <typename... Args>
+    constexpr static bool nothrow_create =
+        nothrow_in_buffer<Args...> && noexcept(std::declval<rebound_t&>().allocate(1uz));
+
     // Destroying a buffered T does nothing when it's trivially destructible
     // and the allocator doesn't destroy objects itself.
     constexpr static bool destroy_is_noop =
@@ -108,13 +120,8 @@ struct storage_functions {
         src.ptr = nullptr;
     }
 
-    // Whether moving a T into a storage can't throw, as in erased_object::nothrow_create.
-    constexpr static bool nothrow_move = FitsBuffer &&
-                                         is_nothrow_allocator_constructible<rebound_t, T, T> &&
-                                         noexcept(std::declval<rebound_t&>().allocate(1uz));
-
     constexpr static void move(void* src, Storage& dest,
-                               const Allocator& alloc) noexcept(nothrow_move) {
+                               const Allocator& alloc) noexcept(nothrow_create<T>) {
         create(alloc, dest, std::move(*std::launder(static_cast<T*>(src))));
     }
 
@@ -152,21 +159,14 @@ public:
     template <typename T>
     constexpr static bool fits_sbo = DuckVtableGenerator::template fits_buffer<T>;
 
-    // Whether building a T from Args can't throw at runtime: it goes in the
-    // buffer, and the allocator constructs it without throwing.
-    template <typename T, typename... Args>
-    constexpr static bool nothrow_in_buffer =
-        fits_sbo<T> &&
-        is_nothrow_allocator_constructible<typename traits::template rebind_alloc<T>, T, Args...>;
-
     template <typename T>
-    constexpr static bool nothrow_allocate =
-        noexcept(std::declval<typename traits::template rebind_alloc<T>&>().allocate(1uz));
+    using functions_for = storage_functions<T, storage_type, allocator_type, fits_sbo<T>>;
 
-    // Whether building a T from Args can't throw. During constant evaluation
-    // every object is allocated, so allocating mustn't throw either.
     template <typename T, typename... Args>
-    constexpr static bool nothrow_create = nothrow_in_buffer<T, Args...> && nothrow_allocate<T>;
+    constexpr static bool nothrow_in_buffer = functions_for<T>::template nothrow_in_buffer<Args...>;
+
+    template <typename T, typename... Args>
+    constexpr static bool nothrow_create = functions_for<T>::template nothrow_create<Args...>;
 
     // Whether this erased_object can take over another's object as-is: only
     // if both would store it in the same place, with the same allocator type.
@@ -370,9 +370,6 @@ private:
         }
         return static_cast<address_t>(storage.ptr);
     }
-
-    template <typename T>
-    using functions_for = storage_functions<T, storage_type, allocator_type, fits_sbo<T>>;
 
     // Builds a T in dest through the allocator, which also allocates it
     // unless it's buffered.
