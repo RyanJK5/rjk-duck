@@ -26,12 +26,11 @@ consteval auto static_string(R&& range) {
     return std::define_static_string(std::forward<R>(range));
 }
 
-// Pushes back one at a time: append_range and converting a vector to a span
-// both cost far more to compile.
+// Every append goes through this one append_range specialization, since each
+// one costs every TU compile time. Pushing back one at a time compiles faster
+// but evaluates slower, for every duck.
 consteval void append(std::vector<std::meta::info>& to, const std::vector<std::meta::info>& from) {
-    for (const auto info : from) {
-        to.push_back(info);
-    }
+    to.append_range(from);
 }
 
 // Searches the given type using search_func, and also all of the bases of that
