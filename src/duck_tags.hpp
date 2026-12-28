@@ -203,9 +203,15 @@ consteval void option_conflict(std::string_view option, std::meta::info prev_sou
 
 // The lookup rule trait or its bases declare, or lookup_rule::none. A trait
 // whose classes disagree isn't a valid trait, so they're taken to agree.
-consteval lookup_rule function_lookup_rule_for(std::meta::info trait) {
-    const auto rules = settings_of(trait, ^^lookup_rule);
+template <typename Trait>
+constexpr inline lookup_rule lookup_rule_of = [] consteval {
+    const auto rules = settings_of(^^Trait, ^^lookup_rule);
     return rules.empty() ? lookup_rule::none : extract<lookup_rule>(rules.front());
+}();
+
+// lookup_rule_of, looked up once per trait rather than once per member.
+consteval lookup_rule function_lookup_rule_for(std::meta::info trait) {
+    return extract<lookup_rule>(substitute(^^lookup_rule_of, {dealias(remove_const(trait))}));
 }
 
 // Whether a call's return type satisfies the trait member `sig`: accepted, or
@@ -587,6 +593,11 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
 template <typename Trait>
 constexpr inline auto members_for = static_array<Trait>(all_trait_members(^^Trait));
 
+// members_for the trait, computed once per trait.
+consteval std::span<const std::meta::info> trait_members(std::meta::info trait) {
+    return extract<const std::span<const std::meta::info>&>(substitute(^^members_for, {trait}));
+}
+
 consteval bool matches_operator(std::meta::info type, std::meta::info op_member) {
     const auto member_op = operator_of(op_member);
 
@@ -669,8 +680,7 @@ consteval bool satisfies_trait(std::meta::info type, std::meta::info trait,
 }
 
 consteval bool satisfies_trait(std::meta::info type, std::meta::info trait) {
-    const auto mems = all_trait_members(trait);
-    return satisfies_trait(type, trait, mems);
+    return satisfies_trait(type, trait, trait_members(trait));
 }
 
 consteval std::string operator_to_string(std::meta::info member) {
@@ -772,7 +782,7 @@ consteval std::string member_mismatch(std::meta::info type, std::meta::info trai
 consteval std::string why_not_message(std::meta::info type,
                                       const std::vector<std::meta::info>& traits) {
     for (const auto trait : traits) {
-        for (const auto member : all_trait_members(trait)) {
+        for (const auto member : trait_members(trait)) {
             if (const auto reason = member_mismatch(type, trait, member); !reason.empty()) {
                 return "'" + std::string{display_string_of(type)} + "' doesn't satisfy '" +
                        display_string_of(trait) + "': " + reason;
