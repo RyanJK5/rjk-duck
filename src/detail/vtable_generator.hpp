@@ -276,33 +276,43 @@ struct vtable_generator {
         define_aggregate(^^owning_table, members);
     }
 
+    // The tables' fields, found once per generator rather than once per
+    // table, since looking a field up by name is slow to constant-evaluate.
+    template <std::size_t TraitIndex, std::size_t MemberIndex>
+    constexpr static auto owning_slot_field =
+        field_named(^^owning_table, index_to_slot_name(TraitIndex, MemberIndex)).value();
+
+    template <std::size_t MemberIndex>
+    constexpr static auto view_slot_field =
+        field_named(^^view_table, index_to_slot_name(0uz, MemberIndex)).value();
+
+    template <std::size_t TraitIndex>
+    constexpr static auto trait_field = field_named(^^view_table, trait_name(TraitIndex)).value();
+
+    template <std::size_t TraitIndex>
+    constexpr static auto to_trait_field =
+        field_named(^^owning_table, to_trait_name(TraitIndex)).value();
+
     // The owning table's function pointer for Slot.
     template <slot_id Slot>
     constexpr static auto owning_slot(const owning_table& table) noexcept {
-        constexpr static auto field =
-            field_named(^^owning_table, index_to_slot_name(Slot.trait_index, Slot.member_index))
-                .value();
-        return table.[:field:];
+        return table.[:owning_slot_field<Slot.trait_index, Slot.member_index>:];
     }
 
     // The function pointer in Slot, wherever it is nested.
     template <slot_id Slot>
     constexpr static auto slot(const view_table& table) noexcept {
         if constexpr (!is_single) {
-            constexpr static auto sub =
-                field_named(^^view_table, trait_name(Slot.trait_index)).value();
             return vtable_generator<Traits... [Slot.trait_index]>::template slot<slot_id {
                 0uz, Slot.member_index
-            }>(table.[:sub:]);
+            }>(table.[:trait_field<Slot.trait_index>:]);
         } else {
             constexpr static auto member = members_for<Traits...[0]>[Slot.member_index];
             if constexpr (in_const_part(member)) {
                 return const_generator::template slot<slot_id{0uz, const_part_index(member)}>(
                     table.const_part);
             } else {
-                constexpr static auto field =
-                    field_named(^^view_table, index_to_slot_name(0uz, Slot.member_index)).value();
-                return table.[:field:];
+                return table.[:view_slot_field<Slot.member_index>:];
             }
         }
     }
@@ -324,8 +334,7 @@ struct vtable_generator {
                 }
                 return i;
             }();
-            constexpr static auto sub = field_named(^^view_table, trait_name(index)).value();
-            return vtable_generator<Traits...[index]>::identity_table(table.[:sub:]);
+            return vtable_generator<Traits...[index]>::identity_table(table.[:trait_field<index>:]);
         }
     }
 
@@ -356,16 +365,14 @@ struct vtable_generator {
     constexpr static const auto* to_trait(const view_table* table) noexcept
         requires(!is_single)
     {
-        constexpr static auto sub = field_named(^^view_table, trait_name(Index)).value();
-        return &table->[:sub:];
+        return &table->[:trait_field<Index>:];
     }
 
     template <std::size_t Index>
     constexpr static const auto* to_trait(const owning_table* table) noexcept
         requires(!is_single)
     {
-        constexpr static auto field = field_named(^^owning_table, to_trait_name(Index)).value();
-        return table->[:field:];
+        return table->[:to_trait_field<Index>:];
     }
 
     // Narrows table to the one trait Trait names, adding const if Trait does.
@@ -429,9 +436,8 @@ struct vtable_generator {
         }
         if constexpr (!is_single) {
             template for (constexpr auto trait_index : indices<traits.size()>) {
-                constexpr static auto sub =
-                    field_named(^^view_table, trait_name(trait_index)).value();
-                table.[:sub:] = vtable_generator<Traits...[trait_index]>::null_vtable;
+                table.[:trait_field<trait_index>:] =
+                            vtable_generator<Traits...[trait_index]>::null_vtable;
             }
             if constexpr (is_mutable) {
                 table.to_const = &const_generator::null_vtable;
@@ -450,9 +456,8 @@ struct vtable_generator {
         }
         if constexpr (!is_single) {
             template for (constexpr auto trait_index : indices<traits.size()>) {
-                constexpr static auto field =
-                    field_named(^^owning_table, to_trait_name(trait_index)).value();
-                table.[:field:] = &vtable_generator<Traits...[trait_index]>::null_owning_vtable;
+                table.[:to_trait_field<trait_index>:] =
+                            &vtable_generator<Traits...[trait_index]>::null_owning_vtable;
             }
         }
 
@@ -551,8 +556,7 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
             constexpr static auto member = members_for<Traits...[0]>[index];
             if constexpr (is_user_provided(member) && !in_const_part(member) &&
                           !is_copy_constructor(member)) {
-                constexpr static auto field =
-                    field_named(^^view_table, index_to_slot_name(0uz, index)).value();
+                constexpr static auto field = view_slot_field<index>;
                 if constexpr (is_operator_function(member)) {
                     constexpr static auto op_maker = op_maker_for<T, address_access>(member);
                     table.[:field:] = [:op_maker:] ::make();
@@ -565,8 +569,8 @@ consteval auto vtable_generator<Traits...>::make_view_table() -> view_table {
         }
     } else {
         template for (constexpr auto trait_index : indices<traits.size()>) {
-            constexpr static auto sub = field_named(^^view_table, trait_name(trait_index)).value();
-            table.[:sub:] = vtable_generator<Traits...[trait_index]>::template view_vtable<T>;
+            table.[:trait_field<trait_index>:] =
+                        vtable_generator<Traits...[trait_index]>::template view_vtable<T>;
         }
         if constexpr (is_mutable) {
             table.to_const = &const_generator::template view_vtable<T>;
@@ -588,9 +592,8 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
     }
     if constexpr (!is_single) {
         template for (constexpr auto trait_index : indices<traits.size()>) {
-            constexpr static auto field =
-                field_named(^^owning_table, to_trait_name(trait_index)).value();
-            table.[:field:] = &vtable_generator<Traits...[trait_index]>::template owning_vtable<T>;
+            table.[:to_trait_field<trait_index>:] =
+                        &vtable_generator<Traits...[trait_index]>::template owning_vtable<T>;
         }
     }
 
@@ -599,8 +602,7 @@ consteval auto vtable_generator<Traits...>::make_owning_table() -> owning_table 
         template for (constexpr auto index : indices<members_for<Traits...[trait_index]>.size()>) {
             constexpr static auto member = members_for<Traits...[trait_index]>[index];
             if constexpr (is_user_provided(member) && !is_copy_constructor(member)) {
-                constexpr static auto field =
-                    field_named(^^owning_table, index_to_slot_name(trait_index, index)).value();
+                constexpr static auto field = owning_slot_field<trait_index, index>;
                 if constexpr (is_operator_function(member)) {
                     constexpr static auto op_maker = op_maker_for<T, access>(member);
                     table.[:field:] = [:op_maker:] ::make();
