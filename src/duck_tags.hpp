@@ -12,7 +12,10 @@
 #include "detail/overload_resolution.hpp"
 
 #include <array>
-#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace rjk::detail {
 consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait);
@@ -62,8 +65,20 @@ consteval bool is_return_compatible(std::meta::info ret, std::meta::info tested_
     const auto decayed_ret = decay(remove_pointer(decay(ret)));
 
     const auto meets_interface = [&] {
-        return std::ranges::all_of(template_arguments_of(trait_ret),
-                                   [&](auto trait) { return satisfies_trait(decayed_ret, trait); });
+        for (const auto trait : template_arguments_of(trait_ret)) {
+            if (!satisfies_trait(decayed_ret, trait)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto all_const = [&] {
+        for (const auto trait : template_arguments_of(trait_ret)) {
+            if (!is_const(trait)) {
+                return false;
+            }
+        }
+        return true;
     };
 
     if (template_of(trait_ret) == ^^duck_view) {
@@ -71,10 +86,7 @@ consteval bool is_return_compatible(std::meta::info ret, std::meta::info tested_
             return false;
         }
 
-        const bool all_const =
-            std::ranges::all_of(template_arguments_of(trait_ret), std::meta::is_const);
-
-        if (!all_const && is_const(remove_reference(ret))) {
+        if (!all_const() && is_const(remove_reference(ret))) {
             return false;
         }
 
@@ -88,10 +100,7 @@ consteval bool is_return_compatible(std::meta::info ret, std::meta::info tested_
             return false;
         }
 
-        const bool all_const =
-            std::ranges::all_of(template_arguments_of(trait_ret), std::meta::is_const);
-
-        if (!all_const && is_const(remove_pointer(ret))) {
+        if (!all_const() && is_const(remove_pointer(ret))) {
             return false;
         }
 
@@ -130,10 +139,11 @@ consteval bool check_return_value(std::meta::info ret) {
 consteval bool is_strictly_compatible(std::meta::info member, std::meta::info sig,
                                       std::meta::info test_type) {
 
-    const auto same_params =
-        std::ranges::equal(parameters_of(member) | std::views::transform(std::meta::type_of) |
-                               std::views::transform(std::meta::dealias),
-                           parameters_of(sig));
+    std::vector<std::meta::info> param_types{};
+    for (const auto type : parameter_types_of(member)) {
+        param_types.push_back(dealias(type));
+    }
+    const auto same_params = param_types == parameters_of(sig);
 
     const auto same_qualifiers = detail::qualifiers_of(member) == detail::qualifiers_of(sig);
 
@@ -151,20 +161,24 @@ consteval bool is_strictly_compatible(std::meta::info member, std::meta::info si
 
 // The types a trait may declare static constexpr members of, to configure
 // the ducks it's used in (rjk::options) or its own lookup (rjk::lookup_rule).
-constexpr inline std::array setting_types{^^options, ^^lookup_rule};
+consteval bool is_setting_type(std::meta::info type) {
+    return type == ^^options || type == ^^lookup_rule;
+}
 
 // The static constexpr members of type setting in trait and its bases.
 consteval std::vector<std::meta::info> settings_of(std::meta::info trait, std::meta::info setting) {
     trait = dealias(remove_const(trait));
     constexpr static auto ctx = std::meta::access_context::unprivileged();
 
-    auto ret = members_of(trait, ctx) | std::views::filter([setting](std::meta::info member) {
-                   return is_variable(member) && is_const(type_of(member)) &&
-                          remove_cv(type_of(member)) == setting;
-               }) |
-               std::ranges::to<std::vector>();
+    std::vector<std::meta::info> ret{};
+    for (const auto member : members_of(trait, ctx)) {
+        if (is_variable(member) && is_const(type_of(member)) &&
+            remove_cv(type_of(member)) == setting) {
+            ret.push_back(member);
+        }
+    }
     for (const auto base : bases_of(trait, ctx)) {
-        ret.append_range(settings_of(type_of(base), setting));
+        append(ret, settings_of(type_of(base), setting));
     }
     return ret;
 }
@@ -219,7 +233,7 @@ consteval bool set_satisfies_with(std::meta::info set, std::meta::info self, std
     std::vector args{std::meta::reflect_constant(set),
                      std::meta::reflect_constant(require_noexcept), self,
                      std::meta::reflect_constant(check_ret)};
-    args.append_range(parameters_of(sig));
+    append(args, parameters_of(sig));
 
     return extract<bool>(substitute(^^set_satisfies, args));
 }
@@ -246,14 +260,13 @@ consteval bool member_satisfies_with(std::meta::info type, const member_info& in
 consteval std::meta::info strict_impl_set(std::meta::info impl, const member_info& info,
                                           std::meta::info self, std::meta::info sig) {
     std::vector expected{self};
-    expected.append_range(parameters_of(sig));
+    append(expected, parameters_of(sig));
 
     for (const auto member : impl_overloads_named(impl, impl_member_info(info))) {
         if (!is_function(member) || is_deleted(member)) {
             continue;
         }
-        const auto params = parameters_of(member) | std::views::transform(std::meta::type_of);
-        if (std::ranges::equal(params, expected)) {
+        if (parameter_types_of(member) == expected) {
             return impl_call_for(member, self, parameters_of(sig));
         }
     }
@@ -286,13 +299,14 @@ consteval std::optional<std::meta::info> find_impl_specialization(std::meta::inf
 consteval bool has_member(const member_info& info, std::meta::info type, std::meta::info sig,
                           lookup_rule rule) {
     if (rule == lookup_rule::strict) {
-        return std::ranges::any_of(
-            all_members_of(type) | std::views::filter(std::meta::is_function) |
-                std::views::filter(std::meta::has_identifier) |
-                std::views::filter([=](auto member) {
-                    return identifier_of(member) == std::string_view{info.identifier};
-                }),
-            [=](auto member) { return is_strictly_compatible(member, sig, type); });
+        for (const auto member : all_members_of(type)) {
+            if (is_function(member) && has_identifier(member) &&
+                identifier_of(member) == std::string_view{info.identifier} &&
+                is_strictly_compatible(member, sig, type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     return member_satisfies_with(type, info, sig, self_type_for(sig, type), is_noexcept(sig),
@@ -351,7 +365,7 @@ consteval std::optional<std::string_view> unsupported_reason(std::meta::info tra
     // Static data members are reflected as variables.
     const bool is_data_member = is_nonstatic_data_member(member) || is_variable(member);
     if (is_data_member) {
-        if (!std::ranges::contains(setting_types, remove_cv(type_of(member)))) {
+        if (!is_setting_type(remove_cv(type_of(member)))) {
             return "data members other than rjk::options and rjk::lookup_rule are not allowed in "
                    "a trait definition";
         }
@@ -387,12 +401,10 @@ consteval std::optional<std::string_view> unsupported_reason(std::meta::info tra
         return "C-style variadic functions are not allowed in a trait definition";
     }
 
-    const bool takes_own_type =
-        std::ranges::any_of(parameters_of(member), [trait](std::meta::info param) {
-            return remove_cvref(type_of(param)) == remove_const(trait);
-        });
-    if (takes_own_type) {
-        return "parameters of the trait's own type are not allowed in a trait definition";
+    for (const auto param : parameters_of(member)) {
+        if (remove_cvref(type_of(param)) == remove_const(trait)) {
+            return "parameters of the trait's own type are not allowed in a trait definition";
+        }
     }
     return std::nullopt;
 }
@@ -406,9 +418,14 @@ struct trait_issue {
 // The duck types in member's signature, e.g. a duck-covariant return type.
 consteval std::vector<std::meta::info> ducks_in_signature(std::meta::info member) {
     std::vector types{return_type_of(member)};
-    types.append_range(parameters_of(member) | std::views::transform(std::meta::type_of));
-    return types | std::views::transform(std::meta::decay) | std::views::filter(is_duck_or_ptr) |
-           std::ranges::to<std::vector>();
+    append(types, parameter_types_of(member));
+    std::vector<std::meta::info> ducks{};
+    for (const auto type : types) {
+        if (is_duck_or_ptr(decay(type))) {
+            ducks.push_back(decay(type));
+        }
+    }
+    return ducks;
 }
 
 // The first reason trait isn't a valid trait, if any. A trait is only valid if
@@ -423,7 +440,7 @@ consteval std::optional<trait_issue> find_trait_issue(std::meta::info trait,
                                "' is not a class, so it can't be a trait",
                            trait};
     }
-    if (extract<bool>(substitute(^^is_like, {trait})) || std::ranges::contains(visiting, trait)) {
+    if (extract<bool>(substitute(^^is_like, {trait})) || contains(visiting, trait)) {
         return std::nullopt;
     }
     visiting.push_back(trait);
@@ -452,10 +469,10 @@ consteval std::optional<trait_issue> find_trait_issue(std::meta::info trait,
             continue;
         }
         const auto type = remove_cv(type_of(member));
-        if (!std::ranges::contains(setting_types, type)) {
+        if (!is_setting_type(type)) {
             continue;
         }
-        if (std::ranges::contains(declared_settings, type)) {
+        if (contains(declared_settings, type)) {
             return issue(member,
                          std::string{"a trait may declare only one "} + display_string_of(type));
         }
@@ -497,7 +514,7 @@ template <typename Trait>
 constexpr inline std::optional<static_trait_issue> trait_issue_for =
     [] consteval -> std::optional<static_trait_issue> {
     if (const auto issue = find_trait_issue(^^Trait)) {
-        return static_trait_issue{std::define_static_string(issue->message), issue->from};
+        return static_trait_issue{static_string<Trait>(issue->message), issue->from};
     }
     return std::nullopt;
 }();
@@ -523,54 +540,52 @@ consteval std::vector<std::meta::info> all_trait_members(std::meta::info trait) 
     constexpr static auto ctx = std::meta::access_context::unprivileged();
 
     auto starting_list = using_like ? all_members_of(subject) : members_of(subject, ctx);
-    auto ret = starting_list | std::views::filter([=](auto member) {
-                   // find_trait_issue reports these; like skips them.
-                   if (unsupported_reason(subject, member)) {
-                       return false;
-                   }
-                   if (!is_user_declared(member) && !is_user_provided(member)) {
-                       return false;
-                   }
-                   if (is_copy_constructor(member) && is_defaulted(member)) {
-                       return true;
-                   }
-                   if (is_function(member) && has_identifier(member)) {
-                       return true;
-                   }
-                   return is_operator_function(member);
-               }) |
-               std::views::filter([=](auto member) {
-                   if (is_const(trait)) {
-                       return is_copy_constructor(member) || is_const(member);
-                   }
-                   return true;
-               }) |
-               std::views::filter([=](auto member) {
-                   if (!using_like) {
-                       return true;
-                   }
-                   return std::invoke(
-                       extract<bool (*)(std::meta::info)>(template_arguments_of(trait)[1]), member);
-               }) |
-               std::ranges::to<std::vector>();
+    const auto is_interface_member = [=](std::meta::info member) {
+        // find_trait_issue reports these; like skips them.
+        if (unsupported_reason(subject, member)) {
+            return false;
+        }
+        if (!is_user_declared(member) && !is_user_provided(member)) {
+            return false;
+        }
+        if (is_copy_constructor(member) && is_defaulted(member)) {
+            return true;
+        }
+        if (is_function(member) && has_identifier(member)) {
+            return true;
+        }
+        return is_operator_function(member);
+    };
+    const auto keep = [=](std::meta::info member) {
+        if (!is_interface_member(member)) {
+            return false;
+        }
+        if (is_const(trait) && !is_copy_constructor(member) && !is_const(member)) {
+            return false;
+        }
+        return !using_like ||
+               extract<bool (*)(std::meta::info)>(template_arguments_of(trait)[1])(member);
+    };
+
+    std::vector<std::meta::info> ret{};
+    for (const auto member : starting_list) {
+        if (keep(member)) {
+            ret.push_back(member);
+        }
+    }
 
     if (!using_like) {
-        auto base_members = bases_of(trait, ctx) | std::views::transform([trait](auto base) {
-                                const auto base_type = type_of(base);
-                                if (is_const(trait)) {
-                                    return add_const(base_type);
-                                }
-                                return base_type;
-                            }) |
-                            std::views::transform(all_trait_members) | std::views::join;
-        ret.append_range(base_members);
+        for (const auto base : bases_of(trait, ctx)) {
+            const auto base_type = type_of(base);
+            append(ret, all_trait_members(is_const(trait) ? add_const(base_type) : base_type));
+        }
     }
 
     return ret;
 }
 
 template <typename Trait>
-constexpr inline auto members_for = define_static_array(all_trait_members(^^Trait));
+constexpr inline auto members_for = static_array<Trait>(all_trait_members(^^Trait));
 
 consteval bool matches_operator(std::meta::info type, std::meta::info op_member) {
     const auto member_op = operator_of(op_member);
@@ -579,8 +594,7 @@ consteval bool matches_operator(std::meta::info type, std::meta::info op_member)
     const auto ref_type = is_rvalue_reference_qualified(op_member) ? add_rvalue_reference(obj_type)
                                                                    : add_lvalue_reference(obj_type);
 
-    const auto params = parameters_of(op_member);
-    const auto param_types = params | std::views::transform(std::meta::type_of);
+    const auto param_types = parameter_types_of(op_member);
 
     const auto member_noexcept = std::meta::reflect_constant(is_noexcept(op_member));
 
@@ -646,8 +660,12 @@ consteval bool satisfies_member(std::meta::info type, std::meta::info trait,
 
 consteval bool satisfies_trait(std::meta::info type, std::meta::info trait,
                                const std::meta::reflection_range auto& members) {
-    return std::ranges::all_of(members,
-                               [=](auto member) { return satisfies_member(type, trait, member); });
+    for (const auto member : members) {
+        if (!satisfies_member(type, trait, member)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 consteval bool satisfies_trait(std::meta::info type, std::meta::info trait) {
@@ -694,10 +712,18 @@ consteval std::string function_mismatch(std::meta::info type, std::meta::info tr
     const auto named = [=](std::meta::info candidate) {
         return has_identifier(candidate) && identifier_of(candidate) == identifier_of(member);
     };
-    if (!std::ranges::any_of(all_members_of(type), named)) {
+    const auto any_named = [=](const std::vector<std::meta::info>& candidates) {
+        for (const auto candidate : candidates) {
+            if (named(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!any_named(all_members_of(type))) {
         constexpr static auto unchecked = std::meta::access_context::unchecked();
-        const bool hidden = std::ranges::any_of(
-            recursive_search(type, std::meta::members_of, unchecked, unchecked), named);
+        const bool hidden =
+            any_named(recursive_search(type, std::meta::members_of, unchecked, unchecked));
         return name + (hidden ? " is not public" : " is not a member");
     }
     if (function_lookup_rule_for(trait) == lookup_rule::strict) {
@@ -726,11 +752,12 @@ consteval std::string function_mismatch(std::meta::info type, std::meta::info tr
     return name + " can't be called with the trait's parameters";
 }
 
-// Why type doesn't satisfy the trait member, if it doesn't.
-consteval std::optional<std::string> member_mismatch(std::meta::info type, std::meta::info trait,
-                                                     std::meta::info member) {
+// Why type doesn't satisfy the trait member, or empty if it does. Not an
+// optional: std::optional<std::string> costs every TU a lot to compile.
+consteval std::string member_mismatch(std::meta::info type, std::meta::info trait,
+                                      std::meta::info member) {
     if (satisfies_member(type, trait, member)) {
-        return std::nullopt;
+        return {};
     }
     if (is_copy_constructor(member)) {
         return std::string{"not copy constructible"};
@@ -743,12 +770,12 @@ consteval std::optional<std::string> member_mismatch(std::meta::info type, std::
 
 // Names the first trait member type doesn't satisfy and why, or is empty.
 consteval std::string why_not_message(std::meta::info type,
-                                      std::span<const std::meta::info> traits) {
+                                      const std::vector<std::meta::info>& traits) {
     for (const auto trait : traits) {
         for (const auto member : all_trait_members(trait)) {
-            if (const auto reason = member_mismatch(type, trait, member)) {
+            if (const auto reason = member_mismatch(type, trait, member); !reason.empty()) {
                 return "'" + std::string{display_string_of(type)} + "' doesn't satisfy '" +
-                       display_string_of(trait) + "': " + *reason;
+                       display_string_of(trait) + "': " + reason;
             }
         }
     }
@@ -767,9 +794,7 @@ concept trait = !detail::trait_issue_for<Trait>.has_value();
 // exceptions, makes this false.
 template <typename T, typename... Traits>
 concept satisfies = (detail::report_trait_issue<Traits>() && ...) && [] consteval {
-    std::vector<std::meta::info> traits{^^Traits...};
-    return std::ranges::all_of(
-        traits, [](auto trait) { return detail::satisfies_trait(decay(^^T), trait); });
+    return (detail::satisfies_trait(decay(^^T), ^^Traits) && ...);
 }();
 
 // Why T doesn't satisfy Traits, for a static_assert message. Empty if it does.
@@ -778,8 +803,7 @@ constexpr std::string_view why_not = [] consteval -> std::string_view {
     if (!(detail::report_trait_issue<Traits>() && ...)) {
         return {};
     }
-    constexpr static std::array<std::meta::info, sizeof...(Traits)> traits{^^Traits...};
-    return std::define_static_string(detail::why_not_message(decay(^^T), traits));
+    return detail::static_string<T>(detail::why_not_message(decay(^^T), {^^Traits...}));
 }();
 
 } // namespace rjk

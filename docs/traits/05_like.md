@@ -83,7 +83,7 @@ And of course, custom predicates can be used as well:
 
 ```c++
 consteval auto validFunction(std::meta::info func) -> bool {
-    return std::ranges::contains_subrange(identifier_of(func), "foo"sv);
+    return identifier_of(func).contains("foo");
 }
 
 using MyLike = rjk::like<SomeType, validFunction>;

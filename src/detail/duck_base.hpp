@@ -1,9 +1,9 @@
 #ifndef RJK_DUCK_BASE_HPP
 #define RJK_DUCK_BASE_HPP
 
-#include <functional>
 #include <meta>
-#include <ranges>
+#include <string>
+#include <vector>
 
 #include "duck_tags.hpp"
 #include "meta_util.hpp"
@@ -113,7 +113,11 @@ protected:
                 }
 
                 const auto name = pretty_name_of(member);
-                if (!std::ranges::contains(names, name)) {
+                bool seen{false};
+                for (const auto& n : names) {
+                    seen = seen || n == name;
+                }
+                if (!seen) {
                     names.push_back(name);
                 }
             }
@@ -124,14 +128,15 @@ protected:
     consteval static std::meta::info overload_set_for([[maybe_unused]] std::string_view name) {
         std::vector<std::meta::info> wrappers{};
 
-        template for (constexpr auto trait_index : std::views::indices(sizeof...(Traits))) {
+        template for (constexpr auto trait_index : indices<sizeof...(Traits)>) {
             std::vector<std::ptrdiff_t> const_indices{};
             bool has_mutable{false};
             const auto is_mutable_view =
                 is_duck_view(^^Derived) && !is_const(vtable_gen_t::traits[trait_index]);
 
             const auto& members = members_for<Traits...[trait_index]>;
-            for (const auto [index, member] : std::views::enumerate(members)) {
+            for (std::ptrdiff_t index{}; index < std::ssize(members); ++index) {
+                const auto member = members[static_cast<std::size_t>(index)];
                 if (!is_user_provided(member) || pretty_name_of(member) != name) {
                     continue;
                 }
@@ -198,11 +203,9 @@ protected:
 };
 
 consteval std::meta::info make_duck_base(std::meta::info derived) {
-    auto traits = template_arguments_of(derived);
-
-    std::ranges::sort(traits, [](auto a, auto b) { return std::is_lt(compare_meta_info(a, b)); });
-
-    return substitute(^^duck_base, std::views::concat(std::views::single(derived), traits));
+    std::vector args{derived};
+    append(args, sorted(template_arguments_of(derived)));
+    return substitute(^^duck_base, args);
 }
 
 template <typename Duck>

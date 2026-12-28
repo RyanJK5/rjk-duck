@@ -1,7 +1,8 @@
 #ifndef RJK_FLAG_ENUM_HPP
 #define RJK_FLAG_ENUM_HPP
 
-#include <ranges>
+#include <meta>
+#include <type_traits>
 #include <utility>
 
 namespace rjk::detail {
@@ -12,8 +13,12 @@ constexpr inline struct {
 } flag_enum{};
 
 consteval bool has_annotation(std::meta::info obj, std::meta::info annotation) {
-    return std::ranges::any_of(annotations_of(obj),
-                               [annotation](auto a) { return type_of(a) == type_of(annotation); });
+    for (const auto a : annotations_of(obj)) {
+        if (type_of(a) == type_of(annotation)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 template <typename T>

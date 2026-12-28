@@ -29,12 +29,12 @@ private:
     consteval {
         std::vector<std::meta::info> members{};
 
-        template for (constexpr auto trait_index :
-                      std::views::indices(VtableGenerator::traits.size())) {
+        template for (constexpr auto trait_index : indices<VtableGenerator::traits.size()>) {
             // clang-format off
             const auto& trait_members = members_for<typename [: VtableGenerator::traits[trait_index] :]>;
             // clang-format on
-            for (const auto [index, member] : std::views::enumerate(trait_members)) {
+            for (std::size_t index{}; index < trait_members.size(); ++index) {
+                const auto member = trait_members[index];
                 if (!is_user_provided(member)) {
                     continue;
                 }
@@ -50,7 +50,7 @@ private:
     }
 
     constexpr static auto inlined_funcs =
-        define_static_array(nonstatic_data_members_of(^^inlined_functions, ctx));
+        static_array<VtableGenerator>(nonstatic_data_members_of(^^inlined_functions, ctx));
 
     consteval static std::optional<std::meta::info> inlined_function(slot_id slot) {
         const auto name = index_to_slot_name(slot.trait_index, slot.member_index);

@@ -7,7 +7,6 @@
 #include "duck_tags.hpp"
 #include "remove_fn_qualifiers.hpp"
 
-#include <algorithm>
 #include <concepts>
 #include <meta>
 #include <type_traits>
@@ -22,13 +21,23 @@ consteval static bool is_duck_view(std::meta::info type) {
 template <typename T, typename Duck>
 concept valid_duck_and_type =
     (is_duck_type(^^Duck) &&
-     extract<bool>(
-         substitute(^^satisfies, std::views::concat(std::views::single(^^T),
-                                                    template_arguments_of(decay(^^Duck))))));
+     extract<bool>(substitute(^^satisfies, with_first(^^T, template_arguments_of(decay(^^Duck))))));
 
 // Whether one of Duck's traits is or derives from rjk::rtti.
+consteval std::vector<std::meta::info> add_const_to_all(std::vector<std::meta::info> types) {
+    for (auto& type : types) {
+        type = add_const(type);
+    }
+    return types;
+}
+
 consteval bool has_rtti(std::meta::info duck) {
-    return std::ranges::any_of(template_arguments_of(decay(duck)), is_rtti_trait);
+    for (const auto trait : template_arguments_of(decay(duck))) {
+        if (is_rtti_trait(trait)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 template <duck_type SelfDuck, typename... Traits>
@@ -53,9 +62,8 @@ struct subsumption_utils {
     constexpr static bool can_convert_from = [] consteval {
         constexpr auto duck_t = decay(^^Duck);
         using dest_gen = [:make_vtable_generator(duck_t):];
-        using const_dest_gen = [:make_vtable_generator(template_arguments_of(duck_t) |
-                                                       std::views::transform(std::meta::add_const) |
-                                                       std::ranges::to<std::vector>()):];
+        using const_dest_gen = [:make_vtable_generator(
+                                     add_const_to_all(template_arguments_of(duck_t))):];
 
         if (duck_t == ^^SelfDuck) {
             return false;
@@ -66,10 +74,13 @@ struct subsumption_utils {
         } else if constexpr (sizeof...(Traits) == 1UZ) {
             // A const trait accepts either constness; a mutable one needs a mutable source trait.
             constexpr static auto self_trait = traits[0UZ];
-            return std::ranges::any_of(template_arguments_of(duck_t), [](auto t) {
-                return is_const(self_trait) ? remove_const(t) == remove_const(self_trait)
-                                            : t == self_trait;
-            });
+            for (const auto t : template_arguments_of(duck_t)) {
+                if (is_const(self_trait) ? remove_const(t) == remove_const(self_trait)
+                                         : t == self_trait) {
+                    return true;
+                }
+            }
+            return false;
         } else {
             return false;
         }
@@ -90,9 +101,8 @@ struct subsumption_utils {
 private:
     template <typename SrcGen>
     constexpr static const auto* convert_table(const auto* table) noexcept {
-        using const_src_gen = [:make_vtable_generator(template_arguments_of(^^SrcGen) |
-                                                      std::views::transform(std::meta::add_const) |
-                                                      std::ranges::to<std::vector>()):];
+        using const_src_gen = [:make_vtable_generator(
+                                    add_const_to_all(template_arguments_of(^^SrcGen))):];
 
         if constexpr (std::same_as<base_gen_t, SrcGen>) {
             return table;
