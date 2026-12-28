@@ -752,11 +752,12 @@ consteval std::string function_mismatch(std::meta::info type, std::meta::info tr
     return name + " can't be called with the trait's parameters";
 }
 
-// Why type doesn't satisfy the trait member, if it doesn't.
-consteval std::optional<std::string> member_mismatch(std::meta::info type, std::meta::info trait,
-                                                     std::meta::info member) {
+// Why type doesn't satisfy the trait member, or empty if it does. Not an
+// optional: std::optional<std::string> costs every TU a lot to compile.
+consteval std::string member_mismatch(std::meta::info type, std::meta::info trait,
+                                      std::meta::info member) {
     if (satisfies_member(type, trait, member)) {
-        return std::nullopt;
+        return {};
     }
     if (is_copy_constructor(member)) {
         return std::string{"not copy constructible"};
@@ -772,9 +773,9 @@ consteval std::string why_not_message(std::meta::info type,
                                       const std::vector<std::meta::info>& traits) {
     for (const auto trait : traits) {
         for (const auto member : all_trait_members(trait)) {
-            if (const auto reason = member_mismatch(type, trait, member)) {
+            if (const auto reason = member_mismatch(type, trait, member); !reason.empty()) {
                 return "'" + std::string{display_string_of(type)} + "' doesn't satisfy '" +
-                       display_string_of(trait) + "': " + *reason;
+                       display_string_of(trait) + "': " + reason;
             }
         }
     }
