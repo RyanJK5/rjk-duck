@@ -256,6 +256,10 @@ consteval std::meta::info call_for(std::meta::info member, std::meta::info ref_t
 consteval std::size_t winning_overload(std::span<const std::meta::info> probes,
                                        std::meta::info ref_type,
                                        std::span<const std::meta::info> args) {
+    // Nothing to call, so there's no probe set to build.
+    if (probes.empty()) {
+        return no_overload;
+    }
     std::vector targs{substitute(^^overload_set, probes), ref_type};
     targs.append_range(args);
     return extract<std::size_t>(substitute(^^probe_call_winner, targs));

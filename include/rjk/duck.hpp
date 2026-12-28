@@ -1180,6 +1180,10 @@ consteval std::meta::info call_for(std::meta::info member, std::meta::info ref_t
 consteval std::size_t winning_overload(std::span<const std::meta::info> probes,
                                        std::meta::info ref_type,
                                        std::span<const std::meta::info> args) {
+    // Nothing to call, so there's no probe set to build.
+    if (probes.empty()) {
+        return no_overload;
+    }
     std::vector targs{substitute(^^overload_set, probes), ref_type};
     targs.append_range(args);
     return extract<std::size_t>(substitute(^^probe_call_winner, targs));
@@ -1517,6 +1521,10 @@ consteval auto return_check_for(std::meta::info type, std::meta::info sig, looku
 // compiles, passes check_ret, and is noexcept if require_noexcept.
 consteval bool set_satisfies_with(std::meta::info set, std::meta::info self, std::meta::info sig,
                                   bool require_noexcept, auto check_ret) {
+    // An empty set has no call operator, so nothing can call it.
+    if (set == ^^overload_set<>) {
+        return false;
+    }
     std::vector args{std::meta::reflect_constant(set),
                      std::meta::reflect_constant(require_noexcept), self,
                      std::meta::reflect_constant(check_ret)};
